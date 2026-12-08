@@ -1,0 +1,67 @@
+{
+  "name": "emsny-iptv",
+  "productName": "Emsny-IpTv",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Emsny-IpTv — Moderner IPTV-Player für macOS, Desktop & Web mit Live-TV, EPG, Filme, Serien und Multi-View",
+  "type": "module",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev:server": "node server/index.mjs",
+    "dev:web": "vite --host 0.0.0.0 --port 5173",
+    "dev": "concurrently -k -n SERVER,WEB -c cyan,green \"npm run dev:server\" \"npm run dev:web\"",
+    "dev:electron": "concurrently -k -n SERVER,WEB,ELECTRON -c cyan,green,magenta \"npm run dev:server\" \"npm run dev:web\" \"wait-on http://127.0.0.1:5173 && ELECTRON_DEV_URL=http://127.0.0.1:5173 electron .\"",
+    "build": "tsc -b && vite build",
+    "start": "npm run build && SERVE_DIST=1 node server/index.mjs",
+    "build:mac": "npm run build && electron-builder --mac",
+    "build:win": "npm run build && electron-builder --win",
+    "build:linux": "npm run build && electron-builder --linux",
+    "lint": "oxlint",
+    "preview": "vite preview"
+  },
+  "build": {
+    "appId": "com.emsny.iptv",
+    "productName": "Emsny-IpTv",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "server/**/*",
+      "package.json"
+    ],
+    "mac": {
+      "category": "public.app-category.entertainment",
+      "target": ["dmg", "zip"]
+    },
+    "win": {
+      "target": ["nsis"]
+    },
+    "linux": {
+      "target": ["AppImage"]
+    }
+  },
+  "dependencies": {
+    "cors": "^2.8.6",
+    "express": "^5.2.1",
+    "hls.js": "^1.6.15",
+    "lucide-react": "^1.19.0",
+    "mpegts.js": "^1.8.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "concurrently": "^9.2.1",
+    "electron": "^41.2.1",
+    "electron-builder": "^26.8.1",
+    "oxlint": "^1.94.0",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0",
+    "wait-on": "^9.0.4"
+  }
+}
