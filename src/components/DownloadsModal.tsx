@@ -57,7 +57,7 @@ export const DownloadsModal: React.FC = () => {
                               title: dl.title,
                               year: '2026',
                               category: 'Downloads',
-                              poster: '/artwork/arctic-shelter.jpg',
+                              poster: './artwork/arctic-shelter.jpg',
                               streamUrl: dl.streamUrl,
                               addedAt: dl.createdAt,
                             };

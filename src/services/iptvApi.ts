@@ -25,6 +25,12 @@ export function getApiBase(): string {
   return '';
 }
 
+function isStaticHosted(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.emsnyDesktop?.isElectron) return false;
+  return window.location.hostname.endsWith('github.io');
+}
+
 export function buildProxyFetchUrl(targetUrl: string, userAgent?: string): string {
   const params = new URLSearchParams({ url: targetUrl });
   if (userAgent) params.set('ua', userAgent);
@@ -32,7 +38,10 @@ export function buildProxyFetchUrl(targetUrl: string, userAgent?: string): strin
 }
 
 export function buildProxyStreamUrl(targetUrl: string, userAgent?: string): string {
-  if (!targetUrl || targetUrl.startsWith('/') || targetUrl.startsWith('blob:')) {
+  if (!targetUrl || targetUrl.startsWith('/') || targetUrl.startsWith('./') || targetUrl.startsWith('blob:')) {
+    return targetUrl;
+  }
+  if (isStaticHosted()) {
     return targetUrl;
   }
   const params = new URLSearchParams({ url: targetUrl });
@@ -41,19 +50,37 @@ export function buildProxyStreamUrl(targetUrl: string, userAgent?: string): stri
 }
 
 async function fetchViaProxy(targetUrl: string, userAgent?: string): Promise<string> {
-  const proxyUrl = buildProxyFetchUrl(targetUrl, userAgent);
-  const response = await fetch(proxyUrl);
-  if (!response.ok) {
-    let msg = `HTTP ${response.status}`;
+  if (!isStaticHosted()) {
     try {
-      const json = await response.json();
-      if (json?.error) msg = json.error;
-    } catch {
-      // ignore json parse error
+      const proxyUrl = buildProxyFetchUrl(targetUrl, userAgent);
+      const response = await fetch(proxyUrl);
+      const contentType = response.headers.get('content-type') || '';
+      if (response.ok && !contentType.includes('text/html')) {
+        return response.text();
+      }
+      if (!response.ok && response.status !== 404) {
+        let msg = `HTTP ${response.status}`;
+        try {
+          const json = await response.json();
+          if (json?.error) msg = json.error;
+        } catch {
+          // ignore
+        }
+        throw new Error(msg);
+      }
+    } catch (proxyErr) {
+      if (window.emsnyDesktop?.isElectron) {
+        throw proxyErr;
+      }
     }
-    throw new Error(msg);
   }
-  return response.text();
+
+  // Direct browser fetch fallback (for GitHub Pages static web app)
+  const direct = await fetch(targetUrl);
+  if (!direct.ok) {
+    throw new Error(`HTTP ${direct.status}: ${direct.statusText}`);
+  }
+  return direct.text();
 }
 
 export async function loadM3uPlaylistFromUrl(
@@ -175,8 +202,8 @@ export async function loadXtreamPlaylist(
       title: m.name,
       year: yearMatch ? yearMatch[1] : '2025',
       category: vodCatMap.get(String(m.category_id)) || 'Filme',
-      poster: m.stream_icon || '/artwork/arctic-shelter.jpg',
-      backdrop: m.stream_icon || '/artwork/backdrop-arctic-shelter.jpg',
+      poster: m.stream_icon || './artwork/arctic-shelter.jpg',
+      backdrop: m.stream_icon || './artwork/backdrop-arctic-shelter.jpg',
       streamUrl: `${base}/movie/${encodeURIComponent(playlist.username!)}/${encodeURIComponent(playlist.password!)}/${m.stream_id}.${ext}`,
       rating: m.rating ? Number(m.rating) || undefined : undefined,
       duration: '1 Std., 50 Min.',
@@ -193,8 +220,8 @@ export async function loadXtreamPlaylist(
     title: s.name,
     year: s.releaseDate ? s.releaseDate.slice(0, 4) : '2025',
     category: seriesCatMap.get(String(s.category_id)) || 'Serien',
-    poster: s.cover || '/artwork/obsidian-crown.jpg',
-    backdrop: s.backdrop_path?.[0] || s.cover || '/artwork/backdrop-obsidian-crown.jpg',
+    poster: s.cover || './artwork/obsidian-crown.jpg',
+    backdrop: s.backdrop_path?.[0] || s.cover || './artwork/backdrop-obsidian-crown.jpg',
     rating: s.rating ? Number(s.rating) || undefined : undefined,
     duration: '45 Min.',
     genres: s.genre ? s.genre.split(',').map((g) => g.trim()) : ['Serie'],
