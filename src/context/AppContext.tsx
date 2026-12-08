@@ -769,6 +769,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [showToast]
   );
 
+  // Auto-load saved non-demo playlists on app startup so they never appear empty after restart
+  useEffect(() => {
+    const customPlaylists = playlists.filter((p) => !p.isDemo && (p.url || p.serverUrl));
+    if (customPlaylists.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      for (const pl of customPlaylists) {
+        if (cancelled) break;
+        try {
+          await syncPlaylistContent(pl);
+        } catch {
+          // Error already logged & surfaced via toast
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // Run once on initial mount for persisted playlists
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const refreshAllEpg = useCallback(async () => {
     setIsSyncing(true);
     addLog('Aktualisiere alle EPG-Quellen...');

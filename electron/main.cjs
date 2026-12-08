@@ -1,19 +1,30 @@
-const { app, BrowserWindow, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, shell } = require('electron');
 const path = require('node:path');
-const { pathToFileURL } = require('node:url');
+const { startProxyServer, fetchUrlBuffer } = require('../server/proxy.cjs');
 
 let mainWindow = null;
 let proxyServer = null;
-const PROXY_PORT = 4789;
+let activeProxyPort = 4789;
+
+ipcMain.handle('emsny:get-proxy-port', () => activeProxyPort);
+
+ipcMain.handle('emsny:fetch-url', async (_event, { url, userAgent }) => {
+  const result = await fetchUrlBuffer(url, userAgent, 120000);
+  if (result.status < 200 || result.status >= 300) {
+    throw new Error(`HTTP ${result.status} ${result.statusMessage}`.trim());
+  }
+  return result.buffer.toString('utf8');
+});
 
 async function ensureProxyRunning() {
   if (process.env.ELECTRON_DEV_URL) {
+    activeProxyPort = 4789;
     return;
   }
-  const serverModuleUrl = pathToFileURL(path.join(__dirname, '..', 'server', 'index.mjs')).href;
-  const mod = await import(serverModuleUrl);
-  const started = await mod.startProxyServer(PROXY_PORT, { serveDist: true });
+  const distDir = path.join(__dirname, '..', 'dist');
+  const started = await startProxyServer(4789, { serveDist: true, distDir });
   proxyServer = started.server;
+  activeProxyPort = started.port;
 }
 
 async function createWindow() {
@@ -45,7 +56,7 @@ async function createWindow() {
   if (devUrl) {
     await mainWindow.loadURL(devUrl);
   } else {
-    await mainWindow.loadURL(`http://127.0.0.1:${PROXY_PORT}`);
+    await mainWindow.loadURL(`http://127.0.0.1:${activeProxyPort}`);
   }
 
   mainWindow.on('closed', () => {

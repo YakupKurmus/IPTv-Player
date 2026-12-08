@@ -1,7 +1,8 @@
-const { contextBridge } = require('electron');
+const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('emsnyDesktop', {
   isElectron: true,
   platform: process.platform,
-  proxyBaseUrl: 'http://127.0.0.1:4789',
+  getProxyPort: () => ipcRenderer.invoke('emsny:get-proxy-port'),
+  fetchUrl: (url, userAgent) => ipcRenderer.invoke('emsny:fetch-url', { url, userAgent }),
 });

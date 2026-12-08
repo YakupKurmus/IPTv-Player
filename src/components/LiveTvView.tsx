@@ -184,6 +184,41 @@ export const LiveTvView: React.FC<{ playlistId: string; initialCategory?: string
             </div>
           )}
         </section>
+      ) : plChannels.length === 0 ? (
+        <div className="empty-state" style={{ paddingTop: 64 }}>
+          <RefreshCw size={30} />
+          <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)' }}>
+            {isSyncing
+              ? `Playlist „${plName}“ wird vom Server geladen...`
+              : `Noch keine Sender für „${plName}“ geladen`}
+          </div>
+          <div style={{ fontSize: 12.5, maxWidth: 440, lineHeight: 1.5 }}>
+            {isSyncing
+              ? 'Große IPTV-Listen können einige Sekunden dauern.'
+              : 'Prüfe Server-URL, Benutzername/Passwort oder synchronisiere die Wiedergabeliste erneut.'}
+          </div>
+          {!isSyncing && (
+            <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
+              <button
+                className="pill-action-btn"
+                style={{ background: 'var(--accent-red)', color: '#fff' }}
+                onClick={() => void refreshPlaylist(playlistId)}
+              >
+                <RefreshCw size={14} />
+                <span>Jetzt synchronisieren</span>
+              </button>
+              <button
+                className="pill-action-btn"
+                onClick={() =>
+                  setActiveModal({ type: 'settings', page: 'playlist-detail', playlistId })
+                }
+              >
+                <Pencil size={14} />
+                <span>Playlist bearbeiten</span>
+              </button>
+            </div>
+          )}
+        </div>
       ) : (
         <>
           <section className="section-block">
