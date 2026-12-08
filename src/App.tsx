@@ -47,7 +47,11 @@ const AppWorkspace: React.FC = () => {
 
   const modalKey =
     activeModal && (activeModal.type === 'settings' || activeModal.type === 'add-playlist')
-      ? `${activeModal.type}-${activeModal.type === 'settings' ? activeModal.page || 'root' : 'add'}`
+      ? `${activeModal.type}-${
+          activeModal.type === 'settings'
+            ? `${activeModal.page || 'root'}-${activeModal.playlistId || ''}`
+            : 'add'
+        }`
       : null;
 
   const detailKey = detailTarget

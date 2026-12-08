@@ -26,13 +26,12 @@ import {
   SlidersHorizontal,
   Sparkles,
   Subtitles,
-  Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import type { PlaylistType } from '../types/iptv';
 import { PlaylistBadgeIcon } from './MediaCards';
+import { PlaylistEditor } from './PlaylistEditor';
 
 type SettingsPage =
   | 'root'
@@ -53,7 +52,6 @@ type SettingsPage =
   | 'help'
   | 'changelog';
 
-const PLAYLIST_COLORS = ['#14b8a6', '#ff3b1f', '#3b82f6', '#eab308', '#ec4899', '#22c55e'];
 const REFRESH_STEPS: Array<{ value: 'manual' | '6h' | '12h' | '24h'; label: string }> = [
   { value: 'manual', label: 'Manuell' },
   { value: '6h', label: 'Alle 6 Std.' },
@@ -84,15 +82,9 @@ export const SettingsModal: React.FC = () => {
     activeModal,
     setActiveModal,
     playlists,
-    channels,
-    movies,
-    series,
     epgSources,
     settings,
     updateSettings,
-    addPlaylist,
-    refreshPlaylist,
-    deletePlaylist,
     addManualEpgSource,
     refreshAllEpg,
     clearEpgCache,
@@ -108,29 +100,18 @@ export const SettingsModal: React.FC = () => {
       ? 'add-playlist'
       : ((activeModal?.type === 'settings' && activeModal.page) as SettingsPage) || 'root';
 
-  const [stack, setStack] = useState<SettingsPage[]>([initialPage]);
-  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
+  const initialPlaylistId =
+    activeModal?.type === 'settings' && activeModal.playlistId
+      ? activeModal.playlistId
+      : null;
 
-  // Add Playlist form state
-  const [plType, setPlType] = useState<PlaylistType>('m3u8');
-  const [plStep, setPlStep] = useState<'type' | 'details'>('type');
-  const [plName, setPlName] = useState('');
-  const [plUrl, setPlUrl] = useState('');
-  const [plServerUrl, setPlServerUrl] = useState('');
-  const [plUsername, setPlUsername] = useState('');
-  const [plPassword, setPlPassword] = useState('');
-  const [plEpgUrl, setPlEpgUrl] = useState('');
-  const [plApiToken, setPlApiToken] = useState('');
-  const [plColor, setPlColor] = useState(PLAYLIST_COLORS[0]);
-  const [rawM3uText, setRawM3uText] = useState<string | undefined>(undefined);
-  const [plFileName, setPlFileName] = useState<string>('');
-  const [savingPl, setSavingPl] = useState(false);
+  const [stack, setStack] = useState<SettingsPage[]>([initialPage]);
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(initialPlaylistId);
 
   // Manual EPG form
   const [epgName, setEpgName] = useState('');
   const [epgUrlInput, setEpgUrlInput] = useState('');
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const backupInputRef = useRef<HTMLInputElement | null>(null);
 
   if (!activeModal || (activeModal.type !== 'settings' && activeModal.type !== 'add-playlist')) {
@@ -140,10 +121,6 @@ export const SettingsModal: React.FC = () => {
   const page = stack[stack.length - 1];
   const pushPage = (next: SettingsPage) => setStack((s) => [...s, next]);
   const popPage = () => {
-    if (page === 'add-playlist' && plStep === 'details') {
-      setPlStep('type');
-      return;
-    }
     if (stack.length > 1) {
       setStack((s) => s.slice(0, -1));
     } else {
@@ -157,7 +134,9 @@ export const SettingsModal: React.FC = () => {
     root: 'Einstellungen',
     'add-playlist': 'Playlist hinzufügen',
     'playlist-detail':
-      playlists.find((p) => p.id === selectedPlaylistId)?.name || 'Wiedergabeliste',
+      playlists.find((p) => p.id === selectedPlaylistId)?.name
+        ? `${playlists.find((p) => p.id === selectedPlaylistId)!.name} bearbeiten`
+        : 'Wiedergabeliste bearbeiten',
     general: 'Allgemeine Einstellungen',
     logs: 'Protokolle',
     ui: 'Benutzeroberflächen-Einstellungen',
@@ -172,46 +151,6 @@ export const SettingsModal: React.FC = () => {
     opensubtitles: 'OpenSubtitles.com',
     help: 'Hilfe',
     changelog: 'Änderungsprotokoll',
-  };
-
-  const handleSavePlaylist = async () => {
-    if (plStep === 'type') {
-      setPlStep('details');
-      return;
-    }
-    setSavingPl(true);
-    try {
-      await addPlaylist({
-        name: plName || (plType === 'xtream' ? 'Mein Xtream' : 'Meine Playlist'),
-        type: plType,
-        color: plColor,
-        url: plUrl,
-        rawM3uText,
-        serverUrl: plServerUrl,
-        username: plUsername,
-        password: plPassword,
-        epgUrl: plEpgUrl,
-        apiToken: plApiToken,
-      });
-      closeAll();
-    } catch {
-      // Toast already displayed by AppContext
-    } finally {
-      setSavingPl(false);
-    }
-  };
-
-  const handleLocalM3uFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const content = String(reader.result || '');
-      setRawM3uText(content);
-      setPlFileName(file.name);
-      if (!plName) setPlName(file.name.replace(/\.(m3u8?|txt)$/i, ''));
-    };
-    reader.readAsText(file);
   };
 
   const handleBackupDownload = () => {
@@ -255,7 +194,7 @@ export const SettingsModal: React.FC = () => {
     <div className="modal-backdrop" onClick={closeAll}>
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()} role="dialog">
         <div className="modal-header">
-          {(stack.length > 1 || (page === 'add-playlist' && plStep === 'details')) && (
+          {stack.length > 1 && (
             <button className="modal-back-btn" onClick={popPage} aria-label="Zurück">
               <ArrowLeft size={15} />
             </button>
@@ -311,10 +250,7 @@ export const SettingsModal: React.FC = () => {
                   ))}
                   <button
                     className="settings-row"
-                    onClick={() => {
-                      setPlStep('type');
-                      pushPage('add-playlist');
-                    }}
+                    onClick={() => pushPage('add-playlist')}
                   >
                     <div className="settings-row-left">
                       <span className="settings-icon-circle">
@@ -473,218 +409,18 @@ export const SettingsModal: React.FC = () => {
 
           {/* ================= ADD PLAYLIST ================= */}
           {page === 'add-playlist' && (
-            <>
-              {plStep === 'type' ? (
-                <>
-                  <div>
-                    <div className="settings-group-label">Art der Playlist auswählen</div>
-                    <div className="settings-group">
-                      {(
-                        [
-                          { id: 'm3u8', label: 'M3U8' },
-                          { id: 'xtream', label: 'Xtream' },
-                          { id: 'plex', label: 'Plex' },
-                          { id: 'jellyfin', label: 'Jellyfin' },
-                          { id: 'emby', label: 'Emby' },
-                        ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          className="settings-row"
-                          onClick={() => setPlType(opt.id)}
-                        >
-                          <span>{opt.label}</span>
-                          <span className={`radio-dot ${plType === opt.id ? 'checked' : ''}`} />
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div style={{ marginTop: 12 }}>
-                    <button
-                      id="add-playlist-continue-btn"
-                      className="modal-primary-btn accent"
-                      onClick={() => setPlStep('details')}
-                    >
-                      Weiter
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div>
-                    <div className="settings-group-label">Name &amp; Farbe</div>
-                    <input
-                      className="modal-input"
-                      placeholder="Playlist-Name (z. B. Wohnzimmer TV)"
-                      value={plName}
-                      onChange={(e) => setPlName(e.target.value)}
-                    />
-                    <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-                      {PLAYLIST_COLORS.map((c) => (
-                        <button
-                          key={c}
-                          type="button"
-                          onClick={() => setPlColor(c)}
-                          style={{
-                            width: 26,
-                            height: 26,
-                            borderRadius: '50%',
-                            background: c,
-                            border: plColor === c ? '2px solid #fff' : '2px solid transparent',
-                          }}
-                          aria-label={`Farbe ${c}`}
-                        />
-                      ))}
-                    </div>
-                  </div>
-
-                  {plType === 'm3u8' && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      <div className="settings-group-label">M3U / M3U8 Quelle</div>
-                      <input
-                        className="modal-input"
-                        placeholder="https://anbieter.de/playlist.m3u8"
-                        value={plUrl}
-                        onChange={(e) => setPlUrl(e.target.value)}
-                      />
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept=".m3u,.m3u8,.txt"
-                        style={{ display: 'none' }}
-                        onChange={handleLocalM3uFile}
-                      />
-                      <button
-                        type="button"
-                        className="modal-primary-btn"
-                        onClick={() => fileInputRef.current?.click()}
-                      >
-                        {plFileName ? `Datei geladen: ${plFileName}` : 'Oder lokale .m3u / .m3u8 Datei wählen'}
-                      </button>
-                      <input
-                        className="modal-input"
-                        placeholder="Optionale EPG-URL (XMLTV .xml / .xml.gz)"
-                        value={plEpgUrl}
-                        onChange={(e) => setPlEpgUrl(e.target.value)}
-                      />
-                    </div>
-                  )}
-
-                  {plType === 'xtream' && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      <div className="settings-group-label">Xtream Codes Zugangsdaten</div>
-                      <input
-                        className="modal-input"
-                        placeholder="Server-URL (z. B. http://server.com:8080)"
-                        value={plServerUrl}
-                        onChange={(e) => setPlServerUrl(e.target.value)}
-                      />
-                      <input
-                        className="modal-input"
-                        placeholder="Benutzername"
-                        value={plUsername}
-                        onChange={(e) => setPlUsername(e.target.value)}
-                      />
-                      <input
-                        className="modal-input"
-                        type="password"
-                        placeholder="Passwort"
-                        value={plPassword}
-                        onChange={(e) => setPlPassword(e.target.value)}
-                      />
-                    </div>
-                  )}
-
-                  {(plType === 'plex' || plType === 'jellyfin' || plType === 'emby') && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      <div className="settings-group-label">
-                        {plType.toUpperCase()} Server-Verbindung
-                      </div>
-                      <input
-                        className="modal-input"
-                        placeholder="Server-URL (z. B. http://192.168.1.10:8096)"
-                        value={plServerUrl}
-                        onChange={(e) => setPlServerUrl(e.target.value)}
-                      />
-                      <input
-                        className="modal-input"
-                        placeholder="API-Schlüssel / Token"
-                        value={plApiToken}
-                        onChange={(e) => setPlApiToken(e.target.value)}
-                      />
-                    </div>
-                  )}
-
-                  <button
-                    id="add-playlist-save-btn"
-                    className="modal-primary-btn accent"
-                    disabled={
-                      savingPl ||
-                      (plType === 'm3u8' && !plUrl.trim() && !rawM3uText) ||
-                      (plType === 'xtream' &&
-                        (!plServerUrl.trim() || !plUsername.trim() || !plPassword.trim()))
-                    }
-                    onClick={() => void handleSavePlaylist()}
-                  >
-                    {savingPl ? 'Wird geladen...' : 'Speichern'}
-                  </button>
-                </>
-              )}
-            </>
+            <PlaylistEditor mode="add" onDone={closeAll} />
           )}
 
-          {/* ================= PLAYLIST DETAIL ================= */}
+          {/* ================= PLAYLIST DETAIL / EDIT ================= */}
           {page === 'playlist-detail' && selectedPlaylist && (
-            <>
-              <div className="settings-group">
-                <div className="settings-row">
-                  <span>Typ</span>
-                  <span style={{ color: 'var(--text-secondary)', textTransform: 'uppercase' }}>
-                    {selectedPlaylist.type}
-                  </span>
-                </div>
-                <div className="settings-row">
-                  <span>Sender / Filme / Serien</span>
-                  <span style={{ color: 'var(--text-secondary)' }}>
-                    {channels.filter((c) => c.playlistId === selectedPlaylist.id).length} /{' '}
-                    {movies.filter((m) => m.playlistId === selectedPlaylist.id).length} /{' '}
-                    {series.filter((s) => s.playlistId === selectedPlaylist.id).length}
-                  </span>
-                </div>
-              </div>
-
-              <div className="settings-group">
-                <button
-                  className="settings-row"
-                  onClick={() => {
-                    void refreshPlaylist(selectedPlaylist.id);
-                    closeAll();
-                  }}
-                >
-                  <div className="settings-row-left">
-                    <span className="settings-icon-circle">
-                      <RefreshCw size={14} />
-                    </span>
-                    <span>Jetzt synchronisieren</span>
-                  </div>
-                </button>
-                <button
-                  className="settings-row"
-                  style={{ color: 'var(--accent-red)' }}
-                  onClick={() => {
-                    deletePlaylist(selectedPlaylist.id);
-                    popPage();
-                  }}
-                >
-                  <div className="settings-row-left">
-                    <span className="settings-icon-circle" style={{ color: 'var(--accent-red)' }}>
-                      <Trash2 size={14} />
-                    </span>
-                    <span>Wiedergabeliste löschen</span>
-                  </div>
-                </button>
-              </div>
-            </>
+            <PlaylistEditor
+              key={selectedPlaylist.id}
+              mode="edit"
+              playlist={selectedPlaylist}
+              onDone={closeAll}
+              onDeleted={popPage}
+            />
           )}
 
           {/* ================= GENERAL SETTINGS ================= */}

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, Columns2, MoreHorizontal, RefreshCw, Search, X } from 'lucide-react';
+import { ArrowLeft, Columns2, MoreHorizontal, Pencil, RefreshCw, Search, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { CompactEpgPreview, ContinueWatchingCard, PlaylistBadgeIcon } from './MediaCards';
 import { DEMO_CATEGORIES, DEMO_PLAYLIST_ID } from '../services/demoData';
@@ -15,6 +15,7 @@ export const LiveTvView: React.FC<{ playlistId: string; initialCategory?: string
     getPlaylistColor,
     playChannel,
     setRoute,
+    setActiveModal,
     refreshPlaylist,
     openMultiView,
     isSyncing,
@@ -108,6 +109,16 @@ export const LiveTvView: React.FC<{ playlistId: string; initialCategory?: string
           </button>
           {menuOpen && (
             <div className="player-popover" style={{ top: 40, right: 0 }}>
+              <button
+                className="dropdown-item"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setActiveModal({ type: 'settings', page: 'playlist-detail', playlistId });
+                }}
+              >
+                <Pencil size={14} />
+                <span>Playlist bearbeiten</span>
+              </button>
               <button
                 className="dropdown-item"
                 onClick={() => {

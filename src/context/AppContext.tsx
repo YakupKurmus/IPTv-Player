@@ -56,7 +56,7 @@ export type DetailTarget =
   | { type: 'movie'; movie: MovieItem }
   | { type: 'series'; series: SeriesItem };
 
-interface AddPlaylistInput {
+export interface AddPlaylistInput {
   name: string;
   type: PlaylistType;
   color: string;
@@ -67,6 +67,7 @@ interface AddPlaylistInput {
   password?: string;
   epgUrl?: string;
   apiToken?: string;
+  skipSync?: boolean;
 }
 
 interface AppContextValue {
@@ -119,6 +120,7 @@ interface AppContextValue {
   deleteRecording: (id: string) => void;
 
   addPlaylist: (input: AddPlaylistInput) => Promise<void>;
+  updatePlaylist: (playlistId: string, input: Partial<AddPlaylistInput>, resync?: boolean) => Promise<void>;
   refreshPlaylist: (playlistId: string) => Promise<void>;
   deletePlaylist: (playlistId: string) => void;
   addManualEpgSource: (name: string, url: string) => Promise<void>;
@@ -680,10 +682,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         lastUpdated: Date.now(),
       };
       setPlaylists((prev) => [...prev, newPlaylist]);
-      await syncPlaylistContent(newPlaylist, input.rawM3uText);
-      setRoute({ view: 'playlist-live', playlistId: newPlaylist.id });
+
+      if (input.skipSync) {
+        showToast({
+          variant: 'success',
+          message: `Playlist „${newPlaylist.name}“ gespeichert`,
+          subMessage: 'Du kannst sie jederzeit synchronisieren oder bearbeiten.',
+        });
+        setRoute({ view: 'playlist-live', playlistId: newPlaylist.id });
+        return;
+      }
+
+      try {
+        await syncPlaylistContent(newPlaylist, input.rawM3uText);
+        setRoute({ view: 'playlist-live', playlistId: newPlaylist.id });
+      } catch (err) {
+        setPlaylists((prev) => prev.filter((p) => p.id !== newPlaylist.id));
+        throw err;
+      }
     },
-    [syncPlaylistContent]
+    [syncPlaylistContent, showToast]
+  );
+
+  const updatePlaylist = useCallback(
+    async (playlistId: string, input: Partial<AddPlaylistInput>, resync = false) => {
+      const existing = playlists.find((p) => p.id === playlistId);
+      if (!existing) return;
+
+      const connectionChanged =
+        (input.type !== undefined && input.type !== existing.type) ||
+        (input.url !== undefined && input.url.trim() !== (existing.url || '')) ||
+        (input.serverUrl !== undefined && input.serverUrl.trim() !== (existing.serverUrl || '')) ||
+        (input.username !== undefined && input.username.trim() !== (existing.username || '')) ||
+        (input.password !== undefined && input.password !== (existing.password || '')) ||
+        (input.apiToken !== undefined && input.apiToken.trim() !== (existing.apiToken || '')) ||
+        Boolean(input.rawM3uText);
+
+      const updated: Playlist = {
+        ...existing,
+        name: input.name !== undefined ? input.name.trim() || existing.name : existing.name,
+        type: input.type ?? existing.type,
+        color: input.color ?? existing.color,
+        url: input.url !== undefined ? input.url.trim() || undefined : existing.url,
+        serverUrl: input.serverUrl !== undefined ? input.serverUrl.trim() || undefined : existing.serverUrl,
+        username: input.username !== undefined ? input.username.trim() || undefined : existing.username,
+        password: input.password !== undefined ? input.password || undefined : existing.password,
+        epgUrl: input.epgUrl !== undefined ? input.epgUrl.trim() || undefined : existing.epgUrl,
+        apiToken: input.apiToken !== undefined ? input.apiToken.trim() || undefined : existing.apiToken,
+        isDemo: connectionChanged ? false : existing.isDemo,
+        lastUpdated: Date.now(),
+      };
+
+      setPlaylists((prev) => prev.map((p) => (p.id === playlistId ? updated : p)));
+
+      if (resync || input.rawM3uText) {
+        await syncPlaylistContent(updated, input.rawM3uText);
+      } else {
+        showToast({
+          variant: 'success',
+          message: `Playlist „${updated.name}“ gespeichert`,
+        });
+      }
+    },
+    [playlists, syncPlaylistContent, showToast]
   );
 
   const refreshPlaylist = useCallback(
@@ -903,6 +964,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     scheduleRecording,
     deleteRecording,
     addPlaylist,
+    updatePlaylist,
     refreshPlaylist,
     deletePlaylist,
     addManualEpgSource,

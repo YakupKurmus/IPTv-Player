@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, MoreHorizontal, RefreshCw, Search, X } from 'lucide-react';
+import { ArrowLeft, MoreHorizontal, Pencil, RefreshCw, Search, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ContinueWatchingCard, PlaylistBadgeIcon, PosterCard } from './MediaCards';
 
@@ -11,6 +11,7 @@ export const MoviesView: React.FC<{ playlistId: string }> = ({ playlistId }) => 
     getPlaylistName,
     getPlaylistColor,
     openMovieDetail,
+    setActiveModal,
     refreshPlaylist,
   } = useApp();
 
@@ -87,6 +88,16 @@ export const MoviesView: React.FC<{ playlistId: string }> = ({ playlistId }) => 
           </button>
           {menuOpen && (
             <div className="player-popover" style={{ top: 40, right: 0 }}>
+              <button
+                className="dropdown-item"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setActiveModal({ type: 'settings', page: 'playlist-detail', playlistId });
+                }}
+              >
+                <Pencil size={14} />
+                <span>Playlist bearbeiten</span>
+              </button>
               <button
                 className="dropdown-item"
                 onClick={() => {
