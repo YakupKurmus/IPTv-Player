@@ -13,9 +13,9 @@
     "dev:electron": "concurrently -k -n SERVER,WEB,ELECTRON -c cyan,green,magenta \"npm run dev:server\" \"npm run dev:web\" \"wait-on http://127.0.0.1:5173 && ELECTRON_DEV_URL=http://127.0.0.1:5173 electron .\"",
     "build": "tsc -b && vite build",
     "start": "npm run build && SERVE_DIST=1 node server/index.mjs",
-    "build:mac": "npm run build && electron-builder --mac",
-    "build:win": "npm run build && electron-builder --win",
-    "build:linux": "npm run build && electron-builder --linux",
+    "build:mac": "npm run build && electron-builder --mac --publish never",
+    "build:win": "npm run build && electron-builder --win --publish never",
+    "build:linux": "npm run build && electron-builder --linux --publish never",
     "lint": "oxlint",
     "preview": "vite preview"
   },
