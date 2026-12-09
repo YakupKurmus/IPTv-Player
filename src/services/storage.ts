@@ -14,7 +14,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   userAgent: 'VLC/3.0.18 LibVLC/3.0.18',
   customProxyUrl: '',
   xtreamRemoteSettings: true,
-  preferredLiveFormat: 'ts',
+  preferredLiveFormat: 'm3u8',
   debugMode: false,
 
   homeSections: {

@@ -3,6 +3,7 @@ import Hls from 'hls.js';
 import mpegts from 'mpegts.js';
 import {
   ArrowLeft,
+  ArrowLeftRight,
   AudioWaveform,
   CalendarClock,
   Check,
@@ -17,6 +18,7 @@ import {
   Pause,
   PictureInPicture2,
   Play,
+  RefreshCw,
   Search,
   SkipBack,
   SkipForward,
@@ -26,8 +28,80 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { buildProxyStreamUrl } from '../services/iptvApi';
+import { buildProxyStreamUrl, isNativeMobileApp } from '../services/iptvApi';
 import { cleanDisplayName } from '../services/parsers';
+
+type FormatOverride = 'auto' | 'm3u8' | 'ts';
+
+function isAppleMobilePlatform(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) || isNativeMobileApp();
+}
+
+function detectStreamKind(url: string): 'm3u8' | 'ts' | 'other' {
+  const lower = url.toLowerCase();
+  if (lower.includes('.m3u8')) return 'm3u8';
+  if (lower.endsWith('.ts') || lower.includes('.ts?')) return 'ts';
+  return 'other';
+}
+
+function canConvertLiveFormat(url: string): boolean {
+  const lower = url.toLowerCase();
+  if (lower.includes('.m3u8') || lower.endsWith('.ts') || lower.includes('.ts?')) {
+    return true;
+  }
+  return /^https?:\/\/[^/]+\/[^/]+\/[^/]+\/\d+(\?.*)?$/i.test(url);
+}
+
+function convertLiveFormatUrl(url: string, target: 'm3u8' | 'ts'): string {
+  if (target === 'm3u8') {
+    if (/\.ts(\?.*)?$/i.test(url)) {
+      return url.replace(/\.ts(\?.*)?$/i, '.m3u8$1');
+    }
+    const xtreamMatch = url.match(/^(https?:\/\/[^/]+)\/([^/]+)\/([^/]+)\/(\d+)(\?.*)?$/i);
+    if (xtreamMatch) {
+      const [, origin, user, pass, id, query = ''] = xtreamMatch;
+      return `${origin}/live/${user}/${pass}/${id}.m3u8${query}`;
+    }
+    return url;
+  }
+  if (/\.m3u8(\?.*)?$/i.test(url)) {
+    return url.replace(/\.m3u8(\?.*)?$/i, '.ts$1');
+  }
+  return url;
+}
+
+function resolveLiveStreamUrl(
+  rawUrl: string,
+  isLive: boolean,
+  formatOverride: FormatOverride,
+  preferredLiveFormat: 'ts' | 'm3u8',
+  isAppleMobile: boolean
+): { url: string; effectiveFormat: 'm3u8' | 'ts' | 'other' } {
+  if (!isLive) {
+    return { url: rawUrl, effectiveFormat: detectStreamKind(rawUrl) };
+  }
+  if (formatOverride === 'm3u8') {
+    const converted = convertLiveFormatUrl(rawUrl, 'm3u8');
+    return { url: converted, effectiveFormat: detectStreamKind(converted) };
+  }
+  if (formatOverride === 'ts') {
+    const converted = convertLiveFormatUrl(rawUrl, 'ts');
+    return { url: converted, effectiveFormat: detectStreamKind(converted) };
+  }
+  const kind = detectStreamKind(rawUrl);
+  // On iPhone/iPad (AVPlayer), raw .ts cannot play -> always prefer HLS (.m3u8)
+  if (isAppleMobile && kind !== 'm3u8' && canConvertLiveFormat(rawUrl)) {
+    const converted = convertLiveFormatUrl(rawUrl, 'm3u8');
+    return { url: converted, effectiveFormat: detectStreamKind(converted) };
+  }
+  // On Desktop/Web, if preferredLiveFormat is m3u8, upgrade legacy saved Xtream .ts URLs automatically
+  if (!isAppleMobile && preferredLiveFormat === 'm3u8' && kind === 'ts' && rawUrl.includes('/live/')) {
+    const converted = convertLiveFormatUrl(rawUrl, 'm3u8');
+    return { url: converted, effectiveFormat: detectStreamKind(converted) };
+  }
+  return { url: rawUrl, effectiveFormat: kind };
+}
 
 function formatTime(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return '00:00';
@@ -63,6 +137,12 @@ export const VideoPlayer: React.FC = () => {
   const mpegtsRef = useRef<mpegts.Player | null>(null);
   const hideTimerRef = useRef<number | null>(null);
   const switchTimerRef = useRef<number | null>(null);
+  const stallTimerRef = useRef<number | null>(null);
+  const slowHintTimerRef = useRef<number | null>(null);
+  const fallbackTriedRef = useRef(false);
+  const mediaRecoveryTriedRef = useRef(false);
+  const failureHandlerRef = useRef<(reason: string) => void>(() => {});
+  const lastPlaybackKeyRef = useRef<string>('');
 
   const [isPlaying, setIsPlaying] = useState(true);
   const [muted, setMuted] = useState(false);
@@ -81,8 +161,24 @@ export const VideoPlayer: React.FC = () => {
   const [subtitlesOn, setSubtitlesOn] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [isBuffering, setIsBuffering] = useState(true);
+  const [slowBufferHint, setSlowBufferHint] = useState(false);
+  const [formatOverride, setFormatOverride] = useState<FormatOverride>('auto');
+  const [retryNonce, setRetryNonce] = useState(0);
+  const [activeFormatLabel, setActiveFormatLabel] = useState<'HLS' | 'TS' | 'NATIV'>('HLS');
 
   const isLive = activePlayback?.type === 'live';
+
+  // Reset per-channel format override and fallback state when switching items
+  const playbackKey = activePlayback ? `${activePlayback.itemId}::${activePlayback.streamUrl}` : '';
+  useEffect(() => {
+    if (playbackKey !== lastPlaybackKeyRef.current) {
+      lastPlaybackKeyRef.current = playbackKey;
+      fallbackTriedRef.current = false;
+      mediaRecoveryTriedRef.current = false;
+      setFormatOverride('auto');
+      setRetryNonce(0);
+    }
+  }, [playbackKey]);
 
   // Sync drawer category to the active channel's category whenever channel changes
   useEffect(() => {
@@ -158,73 +254,201 @@ export const VideoPlayer: React.FC = () => {
     [isLive, zappingList, activePlayback, settings.channelSwitchDelayMs, playChannel]
   );
 
+  const clearLoadingTimers = useCallback(() => {
+    if (stallTimerRef.current) {
+      window.clearTimeout(stallTimerRef.current);
+      stallTimerRef.current = null;
+    }
+    if (slowHintTimerRef.current) {
+      window.clearTimeout(slowHintTimerRef.current);
+      slowHintTimerRef.current = null;
+    }
+    setSlowBufferHint(false);
+  }, []);
+
+  const markStreamReady = useCallback(() => {
+    clearLoadingTimers();
+    setIsBuffering(false);
+    setStreamError(null);
+  }, [clearLoadingTimers]);
+
   useEffect(() => {
     if (!activePlayback || !videoRef.current) return;
     const video = videoRef.current;
+    let cancelled = false;
+
     setStreamError(null);
     setIsBuffering(true);
+    setSlowBufferHint(false);
     setQualityLevels([]);
     setSelectedQuality(-1);
+    mediaRecoveryTriedRef.current = false;
 
     const rawUrl = activePlayback.streamUrl;
+    const isAppleMobile = isAppleMobilePlatform();
+    const { url: resolvedRawUrl, effectiveFormat } = resolveLiveStreamUrl(
+      rawUrl,
+      isLive,
+      formatOverride,
+      settings.preferredLiveFormat,
+      isAppleMobile
+    );
+
     const isDirectPublicHls =
-      rawUrl.includes('mux.dev') ||
-      rawUrl.includes('akamaihd.net') ||
-      rawUrl.includes('apple.com') ||
-      rawUrl.includes('unified-streaming.com');
+      resolvedRawUrl.includes('mux.dev') ||
+      resolvedRawUrl.includes('akamaihd.net') ||
+      resolvedRawUrl.includes('apple.com') ||
+      resolvedRawUrl.includes('unified-streaming.com');
 
     const streamUrl = isDirectPublicHls
-      ? rawUrl
-      : buildProxyStreamUrl(rawUrl, settings.userAgent);
+      ? resolvedRawUrl
+      : buildProxyStreamUrl(resolvedRawUrl, settings.userAgent);
 
-    const lower = rawUrl.toLowerCase();
-    const isTs = lower.endsWith('.ts') || lower.includes('.ts?');
-    const isHls = lower.includes('.m3u8');
+    const isTs = effectiveFormat === 'ts';
+    const isHls = effectiveFormat === 'm3u8';
+    setActiveFormatLabel(isHls ? 'HLS' : isTs ? 'TS' : 'NATIV');
+
+    const handleFailure = (reason: string) => {
+      if (cancelled) return;
+      clearLoadingTimers();
+
+      // Automatic fallback between M3U8 and TS for live streams (once per channel)
+      if (isLive && !fallbackTriedRef.current && canConvertLiveFormat(rawUrl)) {
+        const nextFormat: 'm3u8' | 'ts' | null = isAppleMobile
+          ? effectiveFormat !== 'm3u8'
+            ? 'm3u8'
+            : null
+          : effectiveFormat === 'm3u8'
+          ? 'ts'
+          : 'm3u8';
+
+        if (nextFormat) {
+          fallbackTriedRef.current = true;
+          showToast({
+            variant: 'info',
+            message: `Wechsle automatisch auf ${nextFormat.toUpperCase()}-Stream…`,
+          });
+          setFormatOverride(nextFormat);
+          return;
+        }
+      }
+
+      setStreamError(reason);
+      setIsBuffering(false);
+    };
+
+    failureHandlerRef.current = handleFailure;
 
     const cleanup = () => {
+      cancelled = true;
+      clearLoadingTimers();
       if (hlsRef.current) {
-        hlsRef.current.destroy();
+        try {
+          hlsRef.current.destroy();
+        } catch {
+          // ignore
+        }
         hlsRef.current = null;
       }
       if (mpegtsRef.current) {
         try {
+          mpegtsRef.current.pause();
+          mpegtsRef.current.unload();
+          mpegtsRef.current.detachMediaElement();
           mpegtsRef.current.destroy();
         } catch {
           // ignore
         }
         mpegtsRef.current = null;
       }
+      // Abort previous native <video> connection immediately so IPTV single-connection servers free the slot
+      try {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+      } catch {
+        // ignore
+      }
     };
 
     cleanup();
+    cancelled = false;
+
+    // Show quick format/retry helper if stream takes longer than 4.5s
+    slowHintTimerRef.current = window.setTimeout(() => {
+      if (!cancelled && video.readyState < 2) {
+        setSlowBufferHint(true);
+      }
+    }, 4500);
+
+    // Watchdog: if initial buffering stalls for 14s, try fallback format automatically
+    stallTimerRef.current = window.setTimeout(() => {
+      if (!cancelled && video.readyState < 2) {
+        handleFailure(
+          'Stream reagiert sehr langsam oder antwortet nicht. Wechsle das Format (M3U8/TS) oder versuche es erneut.'
+        );
+      }
+    }, 14000);
 
     const isAppleNativeHls =
       isHls &&
-      /iPad|iPhone|iPod/.test(navigator.userAgent) &&
+      isAppleMobile &&
       Boolean(video.canPlayType('application/vnd.apple.mpegurl'));
 
     if (isAppleNativeHls) {
       video.src = streamUrl;
+      video.load();
       video.play().catch(() => {});
     } else if (isTs && mpegts.isSupported()) {
-      const player = mpegts.createPlayer({
-        type: 'mpegts',
-        isLive: activePlayback.type === 'live',
-        url: streamUrl,
-      });
+      const player = mpegts.createPlayer(
+        {
+          type: 'mpegts',
+          isLive,
+          url: streamUrl,
+        },
+        {
+          enableWorker: true,
+          enableStashBuffer: false,
+          stashInitialSize: 128,
+          lazyLoad: false,
+          autoCleanupSourceBuffer: true,
+          autoCleanupMaxBackwardDuration: 12,
+          autoCleanupMinBackwardDuration: 6,
+          liveBufferLatencyChasing: isLive,
+          liveBufferLatencyMaxLatency: 3.5,
+          liveBufferLatencyMinRemain: 0.8,
+        }
+      );
       mpegtsRef.current = player;
       player.attachMediaElement(video);
+      player.on(mpegts.Events.ERROR, (_errType, errDetail) => {
+        handleFailure(`TS-Stream-Fehler (${String(errDetail || 'Verbindung')}).`);
+      });
       player.load();
       video.play().catch(() => {});
     } else if (isHls && settings.playerEngine === 'hlsjs' && Hls.isSupported()) {
+      const targetBuf = Math.max(2, Math.min(settings.bufferDurationSec || 3, 6));
       const hls = new Hls({
-        maxBufferLength: Math.max(3, settings.bufferDurationSec * 4),
         enableWorker: true,
+        lowLatencyMode: isLive,
+        startFragPrefetch: true,
+        maxBufferLength: isLive ? Math.max(4, targetBuf * 2) : Math.max(10, targetBuf * 4),
+        maxMaxBufferLength: isLive ? 15 : 30,
+        liveSyncDurationCount: 2,
+        liveMaxLatencyDurationCount: 5,
+        backBufferLength: isLive ? 8 : 30,
+        manifestLoadingTimeOut: 12000,
+        manifestLoadingMaxRetry: 2,
+        levelLoadingTimeOut: 12000,
+        fragLoadingTimeOut: 15000,
+        fragLoadingMaxRetry: 3,
+        startLevel: -1,
       });
       hlsRef.current = hls;
       hls.loadSource(streamUrl);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
+        if (cancelled) return;
         const lvls = data.levels.map((l, idx) => ({
           index: idx,
           label: l.height >= 2160 ? '4K' : l.height ? `${l.height}p` : `Stufe ${idx + 1}`,
@@ -236,18 +460,33 @@ export const VideoPlayer: React.FC = () => {
         video.play().catch(() => {});
       });
       hls.on(Hls.Events.ERROR, (_evt, data) => {
-        if (data.fatal) {
-          setStreamError('Stream konnte nicht geladen werden. Prüfe Quelle oder Verbindung.');
-          setIsBuffering(false);
+        if (!data.fatal || cancelled) return;
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !mediaRecoveryTriedRef.current) {
+          mediaRecoveryTriedRef.current = true;
+          hls.recoverMediaError();
+          return;
         }
+        handleFailure('HLS-Stream konnte nicht geladen werden. Prüfe Format oder Verbindung.');
       });
     } else {
       video.src = streamUrl;
+      video.load();
       video.play().catch(() => {});
     }
 
     return cleanup;
-  }, [activePlayback, settings.bufferDurationSec, settings.playerEngine, settings.userAgent]);
+  }, [
+    activePlayback,
+    isLive,
+    formatOverride,
+    retryNonce,
+    settings.bufferDurationSec,
+    settings.playerEngine,
+    settings.preferredLiveFormat,
+    settings.userAgent,
+    clearLoadingTimers,
+    showToast,
+  ]);
 
   // Keyboard shortcuts (incl. Up/Down for Prev/Next Channel in Live TV)
   useEffect(() => {
@@ -339,6 +578,26 @@ export const VideoPlayer: React.FC = () => {
     }
   };
 
+  const canSwitchLiveFormat = isLive && canConvertLiveFormat(activePlayback.streamUrl);
+  const nextToggleFormat: 'm3u8' | 'ts' = activeFormatLabel === 'HLS' ? 'ts' : 'm3u8';
+
+  const handleToggleFormat = () => {
+    fallbackTriedRef.current = true;
+    setFormatOverride(nextToggleFormat);
+    setOpenMenu(null);
+    showToast({
+      variant: 'info',
+      message: `Stream-Format gewechselt auf ${nextToggleFormat.toUpperCase()}`,
+    });
+  };
+
+  const handleRetryStream = () => {
+    setStreamError(null);
+    setIsBuffering(true);
+    setRetryNonce((n) => n + 1);
+    setOpenMenu(null);
+  };
+
   const currentQualityLabel =
     selectedQuality === -1
       ? activePlayback.quality || '4K'
@@ -367,15 +626,29 @@ export const VideoPlayer: React.FC = () => {
         className={`player-video ${fillMode ? 'fill' : ''}`}
         muted={muted}
         playsInline
+        preload="auto"
+        onLoadedData={markStreamReady}
+        onCanPlay={markStreamReady}
         onPlay={() => {
           setIsPlaying(true);
-          setIsBuffering(false);
+          markStreamReady();
         }}
         onPause={() => setIsPlaying(false)}
         onWaiting={() => setIsBuffering(true)}
-        onPlaying={() => setIsBuffering(false)}
+        onPlaying={markStreamReady}
+        onError={(e) => {
+          const v = e.currentTarget;
+          // Ignore synthetic error fired when cleanup removes src
+          if (!v.getAttribute('src') && !hlsRef.current && !mpegtsRef.current) return;
+          failureHandlerRef.current(
+            'Stream konnte nicht abgespielt werden. Versuche das Format (M3U8/TS) zu wechseln.'
+          );
+        }}
         onTimeUpdate={(e) => {
           const v = e.currentTarget;
+          if (isBuffering && v.currentTime > 0 && v.readyState >= 2) {
+            markStreamReady();
+          }
           setCurrentTime(v.currentTime);
           if (Number.isFinite(v.duration)) {
             setDuration(v.duration);
@@ -411,8 +684,10 @@ export const VideoPlayer: React.FC = () => {
             position: 'fixed',
             inset: 0,
             display: 'flex',
+            flexDirection: 'column',
             alignItems: 'center',
             justifyContent: 'center',
+            gap: 10,
             pointerEvents: 'none',
             zIndex: 12,
           }}
@@ -421,14 +696,45 @@ export const VideoPlayer: React.FC = () => {
             style={{
               padding: '10px 18px',
               borderRadius: 999,
-              background: 'rgba(20,20,24,0.78)',
+              background: 'rgba(20,20,24,0.82)',
               backdropFilter: 'blur(12px)',
               fontSize: 13,
               fontWeight: 600,
+              border: '1px solid rgba(255,255,255,0.1)',
             }}
           >
-            Stream wird gepuffert ({settings.bufferDurationSec}s)...
+            Stream wird geladen ({activeFormatLabel})…
           </div>
+          {slowBufferHint && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                pointerEvents: 'auto',
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                className="pill-action-btn"
+                style={{ fontSize: 12, padding: '6px 12px', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                onClick={handleRetryStream}
+              >
+                <RefreshCw size={13} />
+                <span>Neu laden</span>
+              </button>
+              {canSwitchLiveFormat && (
+                <button
+                  className="pill-action-btn"
+                  style={{ fontSize: 12, padding: '6px 12px', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                  onClick={handleToggleFormat}
+                >
+                  <ArrowLeftRight size={13} />
+                  <span>Auf {nextToggleFormat.toUpperCase()} wechseln</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -441,15 +747,38 @@ export const VideoPlayer: React.FC = () => {
             flexDirection: 'column',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: 12,
+            gap: 14,
+            padding: '0 24px',
+            textAlign: 'center',
             zIndex: 15,
-            background: 'rgba(0,0,0,0.75)',
+            background: 'rgba(0,0,0,0.8)',
           }}
+          onClick={(e) => e.stopPropagation()}
         >
-          <div style={{ fontSize: 15, fontWeight: 700 }}>{streamError}</div>
-          <button className="pill-action-btn" onClick={closePlayer}>
-            Zurück zur Übersicht
-          </button>
+          <div style={{ fontSize: 15, fontWeight: 700, maxWidth: 420 }}>{streamError}</div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 10 }}>
+            <button
+              className="pill-action-btn"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              onClick={handleRetryStream}
+            >
+              <RefreshCw size={14} />
+              <span>Erneut versuchen</span>
+            </button>
+            {canSwitchLiveFormat && (
+              <button
+                className="pill-action-btn"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                onClick={handleToggleFormat}
+              >
+                <ArrowLeftRight size={14} />
+                <span>Auf {nextToggleFormat.toUpperCase()} wechseln</span>
+              </button>
+            )}
+            <button className="pill-action-btn" onClick={closePlayer}>
+              Zurück zur Übersicht
+            </button>
+          </div>
         </div>
       )}
 
@@ -591,6 +920,22 @@ export const VideoPlayer: React.FC = () => {
                 <div className="player-popover">
                   <button
                     className="dropdown-item"
+                    onClick={handleRetryStream}
+                  >
+                    <RefreshCw size={14} />
+                    <span>Stream neu laden</span>
+                  </button>
+                  {canSwitchLiveFormat && (
+                    <button
+                      className="dropdown-item"
+                      onClick={handleToggleFormat}
+                    >
+                      <ArrowLeftRight size={14} />
+                      <span>Format: {activeFormatLabel} → {nextToggleFormat.toUpperCase()}</span>
+                    </button>
+                  )}
+                  <button
+                    className="dropdown-item"
                     onClick={() => {
                       setFillMode((f) => !f);
                       setOpenMenu(null);
@@ -652,9 +997,7 @@ export const VideoPlayer: React.FC = () => {
               </h2>
               <div className="player-tech-badges">
                 <span className="tech-badge">{activePlayback.playlistName}</span>
-                <span className="tech-badge">
-                  {settings.playerEngine === 'hlsjs' ? 'HLS' : 'NATIV'}
-                </span>
+                <span className="tech-badge">{activeFormatLabel}</span>
                 {activePlayback.quality && (
                   <span className="tech-badge">{activePlayback.quality}</span>
                 )}

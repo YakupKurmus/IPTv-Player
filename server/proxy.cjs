@@ -7,6 +7,19 @@ const https = require('node:https');
 
 const DEFAULT_USER_AGENT = 'VLC/3.0.18 LibVLC/3.0.18';
 
+const keepAliveHttpAgent = new http.Agent({
+  keepAlive: true,
+  keepAliveMsecs: 15000,
+  maxSockets: 64,
+});
+
+const keepAliveHttpsAgent = new https.Agent({
+  keepAlive: true,
+  keepAliveMsecs: 15000,
+  maxSockets: 64,
+  rejectUnauthorized: false,
+});
+
 function validateTargetUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') {
     throw new Error('Fehlende Ziel-URL');
@@ -54,6 +67,7 @@ function requestRaw(targetUrl, options = {}, redirectCount = 0) {
       {
         method: 'GET',
         headers,
+        agent: isHttps ? keepAliveHttpsAgent : keepAliveHttpAgent,
         timeout: options.timeoutMs || 120000,
         rejectUnauthorized: false,
       },
@@ -65,9 +79,23 @@ function requestRaw(targetUrl, options = {}, redirectCount = 0) {
           const nextUrl = new URL(location, parsed).toString();
           return requestRaw(nextUrl, options, redirectCount + 1).then(resolve, reject);
         }
-        resolve({ res, finalUrl: parsed.toString() });
+        resolve({ res, req, finalUrl: parsed.toString() });
       }
     );
+
+    if (options.signal) {
+      if (options.signal.aborted) {
+        req.destroy(new Error('Aborted'));
+        return reject(new Error('Aborted'));
+      }
+      options.signal.addEventListener(
+        'abort',
+        () => {
+          req.destroy();
+        },
+        { once: true }
+      );
+    }
 
     req.on('timeout', () => {
       req.destroy(new Error('Zeitüberschreitung beim Verbinden zum IPTV-Server (Timeout)'));
@@ -186,6 +214,13 @@ function createProxyServer({ serveDist = false, distDir } = {}) {
 
   // Streaming proxy for HLS (.m3u8), MPEG-TS (.ts), and VOD (.mp4/.mkv) with Range support
   app.get('/api/stream', async (req, res) => {
+    const controller = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        controller.abort();
+      }
+    });
+
     try {
       const userAgent =
         (typeof req.query.ua === 'string' && req.query.ua.trim()) || DEFAULT_USER_AGENT;
@@ -198,7 +233,8 @@ function createProxyServer({ serveDist = false, distDir } = {}) {
         userAgent,
         headers: extraHeaders,
         stream: true,
-        timeoutMs: 60000,
+        timeoutMs: 25000,
+        signal: controller.signal,
       });
 
       const status = upstream.statusCode || 500;
@@ -220,7 +256,16 @@ function createProxyServer({ serveDist = false, distDir } = {}) {
           upstream.on('end', resolve);
           upstream.on('error', reject);
         });
-        const text = Buffer.concat(chunks).toString('utf8');
+        let buf = Buffer.concat(chunks);
+        const enc = String(upstream.headers['content-encoding'] || '').toLowerCase();
+        if (enc.includes('gzip') || (buf.length > 2 && buf[0] === 0x1f && buf[1] === 0x8b)) {
+          try {
+            buf = zlib.gunzipSync(buf);
+          } catch {
+            // keep raw
+          }
+        }
+        const text = buf.toString('utf8');
         const rewritten = rewriteHlsPlaylist(text, finalUrl, userAgent);
         res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
         res.setHeader('Cache-Control', 'no-store');
@@ -232,12 +277,20 @@ function createProxyServer({ serveDist = false, distDir } = {}) {
         const val = upstream.headers[h];
         if (val) res.setHeader(h, val);
       }
+      if (res.socket) res.socket.setNoDelay(true);
+      res.flushHeaders();
 
-      req.on('close', () => {
-        upstream.destroy();
+      res.on('close', () => {
+        if (!res.writableEnded) {
+          upstream.destroy();
+        }
+      });
+      upstream.on('error', () => {
+        if (!res.writableEnded) res.end();
       });
       upstream.pipe(res);
     } catch (err) {
+      if (controller.signal.aborted) return;
       const message = err instanceof Error ? err.message : 'Stream-Proxy-Fehler';
       if (!res.headersSent) {
         res.status(502).json({ error: message });

@@ -24,6 +24,7 @@
   "build": {
     "appId": "com.emsny.iptv",
     "productName": "Emsny-IpTv",
+    "icon": "resources/icon-1024.png",
     "directories": {
       "output": "release"
     },
