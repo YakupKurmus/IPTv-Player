@@ -30,6 +30,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { testProxyServer } from '../services/iptvApi';
 import { PlaylistBadgeIcon } from './MediaCards';
 import { PlaylistEditor } from './PlaylistEditor';
 
@@ -484,6 +485,50 @@ export const SettingsModal: React.FC = () => {
                     </div>
                     <ChevronRight size={15} color="var(--text-muted)" />
                   </button>
+                </div>
+              </div>
+
+              <div>
+                <div className="settings-group-label">Web-Proxy Server (für iPhone Safari)</div>
+                <input
+                  id="settings-proxy-url-input"
+                  className="modal-input"
+                  placeholder="https://emsny-proxy.deinname.workers.dev"
+                  value={settings.customProxyUrl}
+                  onChange={(e) => updateSettings({ customProxyUrl: e.target.value })}
+                />
+                <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                  <button
+                    id="settings-test-proxy-btn"
+                    type="button"
+                    className="modal-primary-btn accent"
+                    style={{ height: 36, fontSize: 12.5 }}
+                    disabled={!settings.customProxyUrl.trim()}
+                    onClick={async () => {
+                      const res = await testProxyServer(settings.customProxyUrl);
+                      showToast({
+                        variant: res.ok ? 'success' : 'error',
+                        message: res.ok
+                          ? `Proxy verbunden (${res.service})`
+                          : `Proxy-Fehler: ${res.error}`,
+                      });
+                    }}
+                  >
+                    Proxy testen
+                  </button>
+                  {settings.customProxyUrl && (
+                    <button
+                      type="button"
+                      className="modal-primary-btn"
+                      style={{ height: 36, fontSize: 12.5, width: 'auto', padding: '0 14px' }}
+                      onClick={() => updateSettings({ customProxyUrl: '' })}
+                    >
+                      Leeren
+                    </button>
+                  )}
+                </div>
+                <div className="settings-hint">
+                  Ermöglicht HTTP-Xtream-Server &amp; M3U8-Listen direkt in der Safari Web-App auf dem iPhone (ohne Mac). Kostenloser Code unter proxy/cloudflare-worker.js im Repo.
                 </div>
               </div>
 

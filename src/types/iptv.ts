@@ -184,6 +184,7 @@ export interface AppSettings {
   // Allgemeine Einstellungen
   refreshInterval: 'manual' | '6h' | '12h' | '24h';
   userAgent: string;
+  customProxyUrl: string;
   xtreamRemoteSettings: boolean;
   preferredLiveFormat: LiveStreamFormat;
   debugMode: boolean;

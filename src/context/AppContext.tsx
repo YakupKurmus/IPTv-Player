@@ -42,6 +42,7 @@ import {
   getXtreamEpgUrl,
   loadM3uPlaylistFromUrl,
   loadXtreamPlaylist,
+  setCustomProxyUrl,
 } from '../services/iptvApi';
 import { parseM3UContent } from '../services/parsers';
 
@@ -217,6 +218,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }, ms);
     return () => window.clearTimeout(timer);
   }, [toast]);
+
+  // Keep iptvApi custom HTTPS proxy URL synchronized immediately
+  setCustomProxyUrl(settings.customProxyUrl || '');
 
   // Apply theme to document
   useEffect(() => {

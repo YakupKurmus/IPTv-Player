@@ -12,6 +12,7 @@ const STORAGE_KEY = 'emsny_iptv_state_v1';
 export const DEFAULT_SETTINGS: AppSettings = {
   refreshInterval: 'manual',
   userAgent: 'VLC/3.0.18 LibVLC/3.0.18',
+  customProxyUrl: '',
   xtreamRemoteSettings: true,
   preferredLiveFormat: 'ts',
   debugMode: false,

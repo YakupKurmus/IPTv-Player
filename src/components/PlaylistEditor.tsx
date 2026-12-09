@@ -42,6 +42,8 @@ export const PlaylistEditor: React.FC<PlaylistEditorProps> = ({
     channels,
     movies,
     series,
+    settings,
+    updateSettings,
     addPlaylist,
     updatePlaylist,
     refreshPlaylist,
@@ -424,6 +426,21 @@ export const PlaylistEditor: React.FC<PlaylistEditorProps> = ({
             >
               {showSecret ? <EyeOff size={15} /> : <Eye size={15} />}
             </button>
+          </div>
+        </div>
+      )}
+
+      {isGitHubPages && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div className="settings-group-label">Web-Proxy Server (für http:// auf iPhone Safari)</div>
+          <input
+            className="modal-input"
+            placeholder="https://emsny-proxy.deinname.workers.dev"
+            value={settings.customProxyUrl}
+            onChange={(e) => updateSettings({ customProxyUrl: e.target.value })}
+          />
+          <div className="settings-hint" style={{ marginTop: 0 }}>
+            Trage hier deine kostenlose Cloudflare-Worker- oder Render-Proxy-URL ein, um http://-Server direkt in Safari zu laden.
           </div>
         </div>
       )}

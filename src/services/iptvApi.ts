@@ -32,6 +32,29 @@ if (typeof window !== 'undefined' && window.emsnyDesktop?.getProxyPort) {
     .catch(() => {});
 }
 
+let activeCustomProxyUrl = '';
+
+export function setCustomProxyUrl(url: string): void {
+  activeCustomProxyUrl = (url || '').trim().replace(/\/+$/, '');
+}
+
+export function getCustomProxyUrl(): string {
+  return activeCustomProxyUrl;
+}
+
+export async function testProxyServer(proxyUrl: string): Promise<{ ok: boolean; service?: string; error?: string }> {
+  const base = proxyUrl.trim().replace(/\/+$/, '');
+  if (!base) return { ok: false, error: 'Bitte eine Proxy-URL eingeben.' };
+  try {
+    const res = await fetch(`${base}/api/health`);
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    const data = await res.json();
+    return { ok: Boolean(data?.ok), service: data?.service || 'Proxy aktiv' };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Verbindung fehlgeschlagen' };
+  }
+}
+
 export function isNativeMobileApp(): boolean {
   try {
     return Capacitor.isNativePlatform();
@@ -46,6 +69,9 @@ export function getApiBase(): string {
     if (window.emsnyDesktop.proxyBaseUrl) return window.emsnyDesktop.proxyBaseUrl;
     if (window.location.origin.startsWith('http://127.0.0.1')) return window.location.origin;
     return 'http://127.0.0.1:4789';
+  }
+  if (activeCustomProxyUrl) {
+    return activeCustomProxyUrl;
   }
   return '';
 }
@@ -96,8 +122,11 @@ export function buildProxyStreamUrl(targetUrl: string, userAgent?: string): stri
     return targetUrl;
   }
   const normalized = normalizeHttpUrl(targetUrl);
-  // On native iPhone/iPad (Capacitor) and static web hosting, pass stream URL directly to AVPlayer/video
-  if (isNativeMobileApp() || isStaticHosted()) {
+  if (isNativeMobileApp()) {
+    return normalized;
+  }
+  // On static GitHub Pages without a custom HTTPS proxy, pass stream URL directly
+  if (isStaticHosted() && !activeCustomProxyUrl) {
     return normalized;
   }
   const params = new URLSearchParams({ url: normalized });
@@ -134,7 +163,6 @@ async function fetchViaProxy(targetUrl: string, userAgent?: string): Promise<str
     try {
       return await window.emsnyDesktop.fetchUrl(normalized, userAgent);
     } catch (ipcErr) {
-      // Fallback to local HTTP proxy inside Electron before failing
       try {
         const proxyUrl = buildProxyFetchUrl(normalized, userAgent);
         const resp = await fetch(proxyUrl);
@@ -147,8 +175,8 @@ async function fetchViaProxy(targetUrl: string, userAgent?: string): Promise<str
     }
   }
 
-  // 2. Local Web-App (npm run dev / npm start): use Express /api/fetch proxy
-  if (!isStaticHosted()) {
+  // 2. Local Web-App OR GitHub Pages WITH custom HTTPS proxy configured
+  if (!isStaticHosted() || Boolean(activeCustomProxyUrl)) {
     const proxyUrl = buildProxyFetchUrl(normalized, userAgent);
     const response = await fetch(proxyUrl);
     const contentType = response.headers.get('content-type') || '';
@@ -174,7 +202,7 @@ async function fetchViaProxy(targetUrl: string, userAgent?: string): Promise<str
     normalized.toLowerCase().startsWith('http://')
   ) {
     throw new Error(
-      'HTTP-IPTV-Server werden im Browser auf HTTPS-Webseiten (GitHub Pages) blockiert (Mixed Content / CORS). Bitte nutze die Emsny-IpTv Desktop-App (.dmg / .exe) oder lade deine .m3u8-Datei lokal hoch.'
+      'HTTP-IPTV-Server werden in Safari auf HTTPS-Webseiten blockiert. Trage oben (oder unter Einstellungen → Allgemein) deine kostenlose Web-Proxy-URL ein, oder nutze die iPhone .ipa / Desktop-App.'
     );
   }
 

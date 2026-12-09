@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: emsny-iptv
+    runtime: node
+    plan: free
+    buildCommand: npm install --omit=optional && npm run build
+    startCommand: SERVE_DIST=1 node server/index.mjs
+    envVars:
+      - key: ELECTRON_SKIP_BINARY_DOWNLOAD
+        value: "1"
+      - key: NODE_ENV
+        value: production
