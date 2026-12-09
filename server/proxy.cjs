@@ -258,13 +258,14 @@ function createProxyServer({ serveDist = false, distDir } = {}) {
 
 function startProxyServer(port = Number(process.env.PORT) || 4789, options = {}) {
   const app = createProxyServer(options);
+  const host = options.host || process.env.HOST || (process.env.RENDER ? '0.0.0.0' : '127.0.0.1');
   return new Promise((resolve, reject) => {
     const tryListen = (candidatePort) => {
-      const server = app.listen(candidatePort, '127.0.0.1', () => {
+      const server = app.listen(candidatePort, host, () => {
         const address = server.address();
         const actualPort = typeof address === 'object' && address ? address.port : candidatePort;
-        console.log(`[Emsny-IpTv] Proxy-Server läuft auf http://127.0.0.1:${actualPort}`);
-        resolve({ server, port: actualPort });
+        console.log(`[Emsny-IpTv] Proxy-Server läuft auf http://${host}:${actualPort}`);
+        resolve({ server, port: actualPort, host });
       });
       server.on('error', (err) => {
         if (err && err.code === 'EADDRINUSE' && candidatePort !== 0) {
