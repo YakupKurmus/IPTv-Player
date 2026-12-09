@@ -28,14 +28,14 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { buildProxyStreamUrl, isNativeMobileApp } from '../services/iptvApi';
+import { buildProxyStreamUrl, isNativeIosApp } from '../services/iptvApi';
 import { cleanDisplayName } from '../services/parsers';
 
 type FormatOverride = 'auto' | 'm3u8' | 'ts';
 
 function isAppleMobilePlatform(): boolean {
   if (typeof navigator === 'undefined') return false;
-  return /iPad|iPhone|iPod/.test(navigator.userAgent) || isNativeMobileApp();
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) || isNativeIosApp();
 }
 
 function detectStreamKind(url: string): 'm3u8' | 'ts' | 'other' {

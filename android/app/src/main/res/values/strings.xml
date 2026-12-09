@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Emsny-IpTv</string>
+    <string name="title_activity_main">Emsny-IpTv</string>
+    <string name="package_name">com.emsny.iptv</string>
+    <string name="custom_url_scheme">com.emsny.iptv</string>
+</resources>

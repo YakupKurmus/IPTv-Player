@@ -63,6 +63,22 @@ export function isNativeMobileApp(): boolean {
   }
 }
 
+export function isNativeIosApp(): boolean {
+  try {
+    return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'ios';
+  } catch {
+    return false;
+  }
+}
+
+export function isNativeAndroidApp(): boolean {
+  try {
+    return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+  } catch {
+    return false;
+  }
+}
+
 export function getApiBase(): string {
   if (typeof window !== 'undefined' && window.emsnyDesktop?.isElectron) {
     if (cachedElectronPort) return `http://127.0.0.1:${cachedElectronPort}`;
