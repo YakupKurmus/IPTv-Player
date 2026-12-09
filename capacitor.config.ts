@@ -8,7 +8,6 @@ const config: CapacitorConfig = {
     iosScheme: 'capacitor',
     androidScheme: 'http',
     cleartext: true,
-    allowNavigation: ['*'],
   },
   ios: {
     contentInset: 'never',
@@ -19,10 +18,15 @@ const config: CapacitorConfig = {
   android: {
     allowMixedContent: true,
     backgroundColor: '#121214',
+    useLegacyBridge: true,
+    resolveServiceWorkerRequests: false,
   },
   plugins: {
     CapacitorHttp: {
       enabled: true,
+    },
+    SystemBars: {
+      insetsHandling: 'disable',
     },
   },
 };
