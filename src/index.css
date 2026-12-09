@@ -2221,7 +2221,6 @@ button.settings-row:hover {
     gap: 6px;
     min-width: 0;
     flex: 1;
-    overflow: hidden;
   }
 
   .mobile-pl-pill {
