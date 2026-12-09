@@ -7,16 +7,21 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Optional existing GitHub Release tag to upload assets to (e.g. v1.1.0)'
+        description: 'Optional existing GitHub Release tag to upload assets to (e.g. v1.1.1)'
         required: false
         default: ''
+      only_android:
+        description: 'Build only Android APK'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
 
 jobs:
   build-desktop:
-    if: github.event_name != 'workflow_dispatch' || inputs.release_tag == ''
+    if: (github.event_name != 'workflow_dispatch' || inputs.release_tag == '') && !inputs.only_android
     strategy:
       fail-fast: false
       matrix:
@@ -61,6 +66,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   build-ios:
+    if: "!inputs.only_android"
     runs-on: macos-latest
     steps:
       - name: Checkout
