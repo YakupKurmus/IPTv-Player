@@ -2,7 +2,7 @@
   "name": "emsny-iptv",
   "productName": "Emsny-IpTv",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Emsny-IpTv — Moderner IPTV-Player für iPhone, macOS, Desktop & Web mit Live-TV, EPG, Filme, Serien und Multi-View",
   "type": "module",
   "main": "electron/main.cjs",
@@ -25,6 +25,10 @@
     "appId": "com.emsny.iptv",
     "productName": "Emsny-IpTv",
     "icon": "resources/icon-1024.png",
+    "afterPack": "electron/afterPack.cjs",
+    "asarUnpack": [
+      "dist/**/*"
+    ],
     "directories": {
       "output": "release"
     },
@@ -36,6 +40,7 @@
     ],
     "mac": {
       "category": "public.app-category.entertainment",
+      "identity": null,
       "target": [
         "dmg",
         "zip"

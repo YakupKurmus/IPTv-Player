@@ -1,4 +1,5 @@
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
+const fs = require('node:fs');
 const path = require('node:path');
 const { startProxyServer, fetchUrlBuffer } = require('../server/proxy.cjs');
 
@@ -16,12 +17,24 @@ ipcMain.handle('emsny:fetch-url', async (_event, { url, userAgent }) => {
   return result.buffer.toString('utf8');
 });
 
+function resolveDistDir() {
+  const defaultDist = path.join(__dirname, '..', 'dist');
+  const unpackedDist = defaultDist.replace('app.asar', 'app.asar.unpacked');
+  if (unpackedDist !== defaultDist && fs.existsSync(path.join(unpackedDist, 'index.html'))) {
+    return unpackedDist;
+  }
+  return defaultDist;
+}
+
 async function ensureProxyRunning() {
   if (process.env.ELECTRON_DEV_URL) {
     activeProxyPort = 4789;
     return;
   }
-  const distDir = path.join(__dirname, '..', 'dist');
+  if (proxyServer) {
+    return;
+  }
+  const distDir = resolveDistDir();
   const started = await startProxyServer(4789, { serveDist: true, distDir });
   proxyServer = started.server;
   activeProxyPort = started.port;
@@ -64,11 +77,20 @@ async function createWindow() {
   });
 }
 
-app.whenReady().then(createWindow);
+app.whenReady().then(() => {
+  createWindow().catch((err) => {
+    console.error('[Emsny-IpTv] Startup error:', err);
+    dialog.showErrorBox(
+      'Emsny-IpTv Startfehler',
+      `Die App konnte nicht gestartet werden:\n${err instanceof Error ? err.message : String(err)}`
+    );
+  });
+});
 
 app.on('window-all-closed', () => {
   if (proxyServer) {
     proxyServer.close();
+    proxyServer = null;
   }
   if (process.platform !== 'darwin') {
     app.quit();
@@ -77,6 +99,8 @@ app.on('window-all-closed', () => {
 
 app.on('activate', () => {
   if (BrowserWindow.getAllWindows().length === 0) {
-    createWindow();
+    createWindow().catch((err) => {
+      console.error('[Emsny-IpTv] Activate error:', err);
+    });
   }
 });
