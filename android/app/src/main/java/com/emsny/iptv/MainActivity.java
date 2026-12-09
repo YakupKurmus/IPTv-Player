@@ -8,6 +8,7 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -26,23 +27,45 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     private boolean isTelevision = false;
     private WebView fallbackWebView = null;
+    private LocalStreamProxy localStreamProxy = null;
+    private int streamProxyPort = 0;
+
+    private class AndroidBridgeApi {
+        @JavascriptInterface
+        public int getProxyPort() {
+            return streamProxyPort;
+        }
+
+        @JavascriptInterface
+        public boolean isAndroidTv() {
+            return isTelevision;
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-
-        try {
-            // Keep screen awake during Live TV / VOD playback
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        } catch (Throwable ignored) {
-        }
-
+        // Detect TV & start local stream proxy BEFORE super.onCreate so Bridge WebView gets it immediately
         try {
             UiModeManager uiModeManager = (UiModeManager) getSystemService(UI_MODE_SERVICE);
             isTelevision = uiModeManager != null
                 && uiModeManager.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION;
         } catch (Throwable ignored) {
             isTelevision = false;
+        }
+
+        try {
+            localStreamProxy = new LocalStreamProxy();
+            streamProxyPort = localStreamProxy.start();
+        } catch (Throwable ignored) {
+            streamProxyPort = 0;
+        }
+
+        super.onCreate(savedInstanceState);
+
+        try {
+            // Keep screen awake during Live TV / VOD playback
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } catch (Throwable ignored) {
         }
 
         // Intercept hardware Back key (TV Remote / Android back) so Player, Kanalliste,
@@ -76,15 +99,24 @@ public class MainActivity extends BridgeActivity {
 
     /**
      * Protect Capacitor Bridge startup on Android TV / Fire TV / older WebViews.
-     * If Capacitor Bridge throws (e.g. null WebView package info or ServiceWorker error),
-     * seamlessly fall back to a direct hardware-accelerated WebView serving bundled assets.
+     * If Capacitor Bridge throws, seamlessly fall back to a direct hardware-accelerated WebView.
      */
     @Override
     protected void load() {
         try {
             super.load();
+            attachAndroidInterface(getBridge() != null ? getBridge().getWebView() : null);
         } catch (Throwable bridgeError) {
             bootDirectFallbackWebView(bridgeError);
+        }
+    }
+
+    @SuppressLint("JavascriptInterface")
+    private void attachAndroidInterface(WebView webView) {
+        if (webView == null) return;
+        try {
+            webView.addJavascriptInterface(new AndroidBridgeApi(), "emsnyAndroid");
+        } catch (Throwable ignored) {
         }
     }
 
@@ -98,10 +130,14 @@ public class MainActivity extends BridgeActivity {
             settings.setDomStorageEnabled(true);
             settings.setMediaPlaybackRequiresUserGesture(false);
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+            settings.setUseWideViewPort(true);
+            settings.setLoadWithOverviewMode(true);
             settings.setAllowFileAccess(true);
             settings.setAllowContentAccess(true);
             settings.setAllowFileAccessFromFileURLs(true);
             settings.setAllowUniversalAccessFromFileURLs(true);
+
+            attachAndroidInterface(wv);
 
             final WebViewAssetLoader assetLoader = new WebViewAssetLoader.Builder()
                 .setHttpAllowed(true)
@@ -123,7 +159,7 @@ public class MainActivity extends BridgeActivity {
                 @Override
                 public void onPageFinished(WebView view, String url) {
                     super.onPageFinished(view, url);
-                    injectTvFlag();
+                    injectEnvGlobals();
                 }
             });
 
@@ -177,7 +213,16 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
-        injectTvFlag();
+        injectEnvGlobals();
+    }
+
+    @Override
+    public void onDestroy() {
+        if (localStreamProxy != null) {
+            localStreamProxy.stop();
+            localStreamProxy = null;
+        }
+        super.onDestroy();
     }
 
     @Override
@@ -207,33 +252,41 @@ public class MainActivity extends BridgeActivity {
         try {
             WebView webView = getActiveWebView();
             if (webView == null) return;
+            attachAndroidInterface(webView);
             WebSettings settings = webView.getSettings();
             settings.setMediaPlaybackRequiresUserGesture(false);
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+            settings.setUseWideViewPort(true);
+            settings.setLoadWithOverviewMode(true);
             if (isTelevision) {
                 webView.setFocusable(true);
                 webView.setFocusableInTouchMode(true);
                 webView.requestFocus();
             }
-            injectTvFlag();
+            injectEnvGlobals();
         } catch (Throwable ignored) {
         }
     }
 
-    private void injectTvFlag() {
-        if (!isTelevision) return;
+    private void injectEnvGlobals() {
         try {
             WebView webView = getActiveWebView();
             if (webView == null) return;
-            webView.postDelayed(() -> {
+            final String js =
+                "window.__emsnyAndroidProxyPort = " + streamProxyPort + ";" +
+                (isTelevision ? "window.__emsnyIsAndroidTv = true; document.body && document.body.classList.add('tv-mode');" : "");
+            webView.post(() -> {
                 try {
-                    webView.evaluateJavascript(
-                        "window.__emsnyIsAndroidTv = true; document.body && document.body.classList.add('tv-mode');",
-                        null
-                    );
+                    webView.evaluateJavascript(js, null);
                 } catch (Throwable ignored) {
                 }
-            }, 400);
+            });
+            webView.postDelayed(() -> {
+                try {
+                    webView.evaluateJavascript(js, null);
+                } catch (Throwable ignored) {
+                }
+            }, 450);
         } catch (Throwable ignored) {
         }
     }

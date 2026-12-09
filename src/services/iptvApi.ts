@@ -18,7 +18,30 @@ declare global {
       getProxyPort?: () => Promise<number>;
       fetchUrl?: (url: string, userAgent?: string) => Promise<string>;
     };
+    emsnyAndroid?: {
+      getProxyPort: () => number;
+      isAndroidTv: () => boolean;
+    };
+    __emsnyAndroidProxyPort?: number;
   }
+}
+
+function getAndroidLocalProxyBase(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const port =
+      (window.emsnyAndroid && typeof window.emsnyAndroid.getProxyPort === 'function'
+        ? window.emsnyAndroid.getProxyPort()
+        : 0) ||
+      window.__emsnyAndroidProxyPort ||
+      0;
+    if (port > 0) {
+      return `http://127.0.0.1:${port}`;
+    }
+  } catch {
+    // ignore
+  }
+  return '';
 }
 
 let cachedElectronPort: number | null = null;
@@ -86,6 +109,10 @@ export function getApiBase(): string {
     if (window.location.origin.startsWith('http://127.0.0.1')) return window.location.origin;
     return 'http://127.0.0.1:4789';
   }
+  const androidProxy = getAndroidLocalProxyBase();
+  if (androidProxy) {
+    return androidProxy;
+  }
   if (activeCustomProxyUrl) {
     return activeCustomProxyUrl;
   }
@@ -138,6 +165,15 @@ export function buildProxyStreamUrl(targetUrl: string, userAgent?: string): stri
     return targetUrl;
   }
   const normalized = normalizeHttpUrl(targetUrl);
+  // On Android / Android TV, route through the built-in native LocalStreamProxy
+  // so hls.js & mpegts.js work without CORS blocks and with custom User-Agent + redirects!
+  const androidProxy = getAndroidLocalProxyBase();
+  if (androidProxy) {
+    const params = new URLSearchParams({ url: normalized });
+    if (userAgent) params.set('ua', userAgent);
+    return `${androidProxy}/api/stream?${params.toString()}`;
+  }
+  // On native iOS, AVPlayer handles HLS streams directly without CORS
   if (isNativeMobileApp()) {
     return normalized;
   }

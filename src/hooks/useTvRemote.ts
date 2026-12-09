@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 
 declare global {
@@ -9,113 +9,156 @@ declare global {
   }
 }
 
-const FOCUSABLE_SELECTOR = [
-  'button:not([disabled])',
-  'a[href]',
-  'input:not([disabled]):not([type="hidden"])',
-  'select:not([disabled])',
-  'textarea:not([disabled])',
-  '[tabindex]:not([tabindex="-1"])',
-].join(',');
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]),a[href],input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 
-function detectAndroidTvUserAgent(): boolean {
+function detectAndroidTv(): boolean {
   if (typeof window === 'undefined') return false;
+  try {
+    if (window.emsnyAndroid && typeof window.emsnyAndroid.isAndroidTv === 'function') {
+      if (window.emsnyAndroid.isAndroidTv()) return true;
+    }
+  } catch {
+    // ignore
+  }
   if (window.__emsnyIsAndroidTv) return true;
   const ua = navigator.userAgent || '';
   return /Android.*(TV|AFT|BRAVIA|SHIELD|MIBOX|GoogleTV|CrKey|Leanback|SmartTV|FireTV)/i.test(ua);
 }
 
-function isVisible(el: HTMLElement): boolean {
-  if (el.offsetParent === null && getComputedStyle(el).position !== 'fixed') {
-    return false;
-  }
-  const style = getComputedStyle(el);
-  if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0) {
-    return false;
+function isElementVisibleFast(el: HTMLElement): DOMRect | null {
+  if (el.hidden) return null;
+  if (el.offsetParent === null && el.style.position !== 'fixed') {
+    // Quick check for fixed/sticky elements (like modals/buttons inside fixed containers)
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 4 || rect.height < 4) return null;
+    return rect;
   }
   const rect = el.getBoundingClientRect();
-  return rect.width > 4 && rect.height > 4;
+  if (rect.width < 4 || rect.height < 4) return null;
+  return rect;
 }
 
 /**
  * Determine the topmost active focus container so D-Pad navigation stays trapped
- * cleanly inside open modals, overlays, or the player drawer.
+ * cleanly inside open modals, popovers, overlays, or the player drawer.
  */
 function getActiveFocusRoot(): HTMLElement {
   const modalSheet = document.querySelector<HTMLElement>('.modal-sheet, .modal-card');
-  if (modalSheet && isVisible(modalSheet)) return modalSheet;
+  if (modalSheet && isElementVisibleFast(modalSheet)) return modalSheet;
 
   const popover = document.querySelector<HTMLElement>('.player-popover');
-  if (popover && isVisible(popover)) return popover;
+  if (popover && isElementVisibleFast(popover)) return popover;
 
   const drawer = document.querySelector<HTMLElement>('.player-drawer');
-  if (drawer && isVisible(drawer)) return drawer;
+  if (drawer && isElementVisibleFast(drawer)) return drawer;
 
   const playerOverlay = document.querySelector<HTMLElement>('.player-overlay');
-  if (playerOverlay && isVisible(playerOverlay)) return playerOverlay;
+  if (playerOverlay && isElementVisibleFast(playerOverlay)) return playerOverlay;
 
   const detailOverlay = document.querySelector<HTMLElement>('.detail-overlay');
-  if (detailOverlay && isVisible(detailOverlay)) return detailOverlay;
+  if (detailOverlay && isElementVisibleFast(detailOverlay)) return detailOverlay;
 
   return document.body;
 }
 
-function getFocusableElements(root: HTMLElement): HTMLElement[] {
-  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    (el) => isVisible(el) && !el.closest('.hidden-hud')
-  );
+interface Candidate {
+  el: HTMLElement;
+  rect: DOMRect;
+  cx: number;
+  cy: number;
+}
+
+function collectNearbyCandidates(root: HTMLElement, current: HTMLElement | null): Candidate[] {
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 720;
+  const marginX = 420;
+  const marginY = 380;
+
+  const nodes = root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
+  const out: Candidate[] = [];
+
+  for (let i = 0; i < nodes.length; i++) {
+    const el = nodes[i];
+    if (el === current) continue;
+    const rect = isElementVisibleFast(el);
+    if (!rect) continue;
+    // Skip items far offscreen so huge playlists stay < 1ms per keypress
+    if (
+      rect.bottom < -marginY ||
+      rect.top > vh + marginY ||
+      rect.right < -marginX ||
+      rect.left > vw + marginX
+    ) {
+      continue;
+    }
+    if (el.closest('.hidden-hud')) continue;
+    out.push({
+      el,
+      rect,
+      cx: rect.left + rect.width * 0.5,
+      cy: rect.top + rect.height * 0.5,
+    });
+  }
+  return out;
 }
 
 function findNextSpatialElement(
-  current: HTMLElement,
-  candidates: HTMLElement[],
+  curRect: DOMRect,
+  candidates: Candidate[],
   direction: 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight'
 ): HTMLElement | null {
-  const cur = current.getBoundingClientRect();
-  const cx = cur.left + cur.width / 2;
-  const cy = cur.top + cur.height / 2;
+  const cx = curRect.left + curRect.width * 0.5;
+  const cy = curRect.top + curRect.height * 0.5;
 
   let best: HTMLElement | null = null;
   let bestScore = Number.POSITIVE_INFINITY;
 
-  for (const el of candidates) {
-    if (el === current) continue;
-    const r = el.getBoundingClientRect();
-    const tx = r.left + r.width / 2;
-    const ty = r.top + r.height / 2;
-    const dx = tx - cx;
-    const dy = ty - cy;
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i];
+    const dx = c.cx - cx;
+    const dy = c.cy - cy;
 
     let primary = 0;
     let secondary = 0;
 
     if (direction === 'ArrowRight') {
-      if (dx <= 4) continue;
+      if (dx <= 6) continue;
       primary = dx;
       secondary = Math.abs(dy);
     } else if (direction === 'ArrowLeft') {
-      if (dx >= -4) continue;
+      if (dx >= -6) continue;
       primary = -dx;
       secondary = Math.abs(dy);
     } else if (direction === 'ArrowDown') {
-      if (dy <= 4) continue;
+      if (dy <= 6) continue;
       primary = dy;
       secondary = Math.abs(dx);
-    } else if (direction === 'ArrowUp') {
-      if (dy >= -4) continue;
+    } else {
+      if (dy >= -6) continue;
       primary = -dy;
       secondary = Math.abs(dx);
     }
 
-    // Standard 10-foot TV spatial heuristic: strongly prefer items aligned on the movement axis
-    const score = primary + secondary * 2.6;
+    // Strongly favor items aligned on the movement axis for predictable grid/list stepping
+    const score = primary + secondary * 2.8;
     if (score < bestScore) {
       bestScore = score;
-      best = el;
+      best = c.el;
     }
   }
 
   return best;
+}
+
+function focusCrisp(el: HTMLElement): void {
+  el.focus({ preventScroll: true });
+  // Instant scroll avoids smooth-scroll animation lag on rapid TV remote taps
+  try {
+    el.scrollIntoView({ behavior: 'auto', block: 'nearest', inline: 'nearest' });
+  } catch {
+    el.scrollIntoView(false);
+  }
 }
 
 export function useTvRemote(): void {
@@ -129,17 +172,42 @@ export function useTvRemote(): void {
     setRoute,
   } = useApp();
 
-  // Enable tv-mode class on Android TV automatically
+  const lastRepeatAtRef = useRef<number>(0);
+
+  // Enable tv-mode class on Android TV immediately (synchronously + safety check)
   useEffect(() => {
     const syncTvClass = () => {
-      if (detectAndroidTvUserAgent()) {
+      if (detectAndroidTv()) {
         document.body.classList.add('tv-mode');
       }
     };
     syncTvClass();
-    const t = window.setTimeout(syncTvClass, 600);
+    const t = window.setTimeout(syncTvClass, 500);
     return () => window.clearTimeout(t);
   }, []);
+
+  // Auto-focus first logical element when modal, detail overlay, or route changes in TV mode
+  useEffect(() => {
+    if (!document.body.classList.contains('tv-mode')) return;
+    if (activePlayback) return;
+
+    const timer = window.setTimeout(() => {
+      const root = getActiveFocusRoot();
+      const active = document.activeElement as HTMLElement | null;
+      if (active && root.contains(active) && isElementVisibleFast(active)) {
+        return;
+      }
+      const preferred =
+        root.querySelector<HTMLElement>(
+          '.modal-sheet button:not([disabled]), .detail-overlay button:not([disabled]), .main-content button:not([disabled]), .nav-item.active'
+        ) || root.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+      if (preferred && isElementVisibleFast(preferred)) {
+        focusCrisp(preferred);
+      }
+    }, 60);
+
+    return () => window.clearTimeout(timer);
+  }, [route.view, activeModal, detailTarget, activePlayback]);
 
   // Bridge Android native Back button & hardware TV remote keys to React
   useEffect(() => {
@@ -173,7 +241,7 @@ export function useTvRemote(): void {
     };
   }, [activePlayback, activeModal, setActiveModal, detailTarget, closeDetail, route.view, setRoute]);
 
-  // Global D-Pad 2D spatial navigation
+  // Fast, 60fps D-Pad 2D spatial navigation
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const key = e.key;
@@ -185,6 +253,16 @@ export function useTvRemote(): void {
       // Turn on TV focus styling automatically as soon as someone uses D-Pad navigation on Android
       if (isArrow && /Android/i.test(navigator.userAgent)) {
         document.body.classList.add('tv-mode');
+      }
+
+      // Throttle held-down remote key repeats so UI glides smoothly without stuttering
+      if (isArrow && e.repeat) {
+        const now = performance.now();
+        if (now - lastRepeatAtRef.current < 85) {
+          e.preventDefault();
+          return;
+        }
+        lastRepeatAtRef.current = now;
       }
 
       const activeEl = document.activeElement as HTMLElement | null;
@@ -213,19 +291,13 @@ export function useTvRemote(): void {
         return;
       }
 
-      // When the full-screen VideoPlayer is open with HUD hidden (no drawer/popover),
+      // When full-screen VideoPlayer is open with HUD hidden (no drawer/error),
       // let VideoPlayer handle ArrowUp/Down (channel zap), Left/Right (kanalliste/seek), Enter (show HUD)
       const playerOverlay = document.querySelector<HTMLElement>('.player-overlay');
-      if (playerOverlay && isVisible(playerOverlay)) {
-        const drawerOpen = Boolean(
-          document.querySelector<HTMLElement>('.player-drawer')
-        );
-        const hudHidden = Boolean(
-          playerOverlay.querySelector<HTMLElement>('.player-hud.hidden-hud')
-        );
-        const errorVisible = Boolean(
-          playerOverlay.querySelector<HTMLElement>('[data-player-error="true"]')
-        );
+      if (playerOverlay && isElementVisibleFast(playerOverlay)) {
+        const drawerOpen = Boolean(document.querySelector<HTMLElement>('.player-drawer'));
+        const hudHidden = Boolean(playerOverlay.querySelector<HTMLElement>('.player-hud.hidden-hud'));
+        const errorVisible = Boolean(playerOverlay.querySelector<HTMLElement>('[data-player-error="true"]'));
         if (!drawerOpen && hudHidden && !errorVisible) {
           return;
         }
@@ -234,24 +306,45 @@ export function useTvRemote(): void {
       if (!isArrow) return;
 
       const root = getActiveFocusRoot();
-      const candidates = getFocusableElements(root);
-      if (candidates.length === 0) return;
+      const curRect = activeEl && root.contains(activeEl) ? isElementVisibleFast(activeEl) : null;
 
       e.preventDefault();
 
-      if (!activeEl || !root.contains(activeEl) || !isVisible(activeEl)) {
+      if (!activeEl || !curRect) {
         const initial =
           root.querySelector<HTMLElement>('.nav-item.active, .channel-drawer-item.active') ||
-          candidates[0];
-        initial.focus({ preventScroll: false });
-        initial.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+          root.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+        if (initial) focusCrisp(initial);
         return;
       }
 
-      const next = findNextSpatialElement(activeEl, candidates, key);
+      // Fast Sidebar -> Main Content jump on ArrowRight
+      if (root === document.body && key === 'ArrowRight' && activeEl.closest('.sidebar')) {
+        const main = document.querySelector<HTMLElement>('.main-content');
+        if (main) {
+          const mainCandidates = collectNearbyCandidates(main, null);
+          if (mainCandidates.length > 0) {
+            const firstMain = findNextSpatialElement(curRect, mainCandidates, 'ArrowRight') || mainCandidates[0].el;
+            focusCrisp(firstMain);
+            return;
+          }
+        }
+      }
+
+      const candidates = collectNearbyCandidates(root, activeEl);
+      if (candidates.length === 0) return;
+
+      let next = findNextSpatialElement(curRect, candidates, key);
+
+      // If pressing ArrowLeft from the leftmost item in Main Content, return cleanly to active Sidebar item
+      if (!next && root === document.body && key === 'ArrowLeft' && activeEl.closest('.main-content')) {
+        next =
+          document.querySelector<HTMLElement>('.sidebar .nav-item.active') ||
+          document.querySelector<HTMLElement>('.sidebar .nav-item');
+      }
+
       if (next) {
-        next.focus({ preventScroll: false });
-        next.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+        focusCrisp(next);
       }
     };
 
