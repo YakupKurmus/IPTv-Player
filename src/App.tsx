@@ -15,9 +15,11 @@ import { MultiViewModal } from './components/MultiViewModal';
 import { SettingsModal } from './components/SettingsModal';
 import { DownloadsModal } from './components/DownloadsModal';
 import { ToastBar } from './components/ToastBar';
+import { useTvRemote } from './hooks/useTvRemote';
 
 const AppWorkspace: React.FC = () => {
   const { route, activeModal, detailTarget } = useApp();
+  useTvRemote();
 
   const renderMainView = () => {
     switch (route.view) {

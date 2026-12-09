@@ -2422,3 +2422,77 @@ button.settings-row:hover {
   }
 }
 
+/* ================= ANDROID TV / 10-FOOT D-PAD UI ================= */
+body.tv-mode .mobile-top-bar,
+body.tv-mode .mobile-tab-bar {
+  display: none !important;
+}
+
+body.tv-mode .sidebar {
+  display: flex !important;
+  width: 268px;
+  padding: 26px 16px;
+}
+
+body.tv-mode .main-content {
+  padding: 26px 36px 40px;
+}
+
+body.tv-mode .nav-item {
+  padding: 11px 14px;
+  font-size: 15px;
+  border-radius: 12px;
+}
+
+body.tv-mode .section-title {
+  font-size: 22px;
+}
+
+body.tv-mode .player-hud {
+  padding: 28px 38px 34px;
+}
+
+body.tv-mode .player-circle-btn {
+  width: 46px;
+  height: 46px;
+}
+
+body.tv-mode .player-pill-icon {
+  width: 42px;
+  height: 38px;
+}
+
+/* High-visibility 10-foot focus rings for TV remote & keyboard navigation */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+body.tv-mode button:focus,
+body.tv-mode a:focus,
+body.tv-mode input:focus,
+body.tv-mode select:focus {
+  outline: 3px solid #ffffff;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 6px rgba(229, 57, 53, 0.36), 0 10px 26px rgba(0, 0, 0, 0.52);
+  position: relative;
+  z-index: 6;
+}
+
+body.tv-mode .poster-card:focus,
+body.tv-mode .cw-card:focus,
+body.tv-mode .epg-channel-pill:focus,
+body.tv-mode .epg-block:focus,
+body.tv-mode .pill-action-btn:focus,
+body.tv-mode .player-circle-btn:focus,
+body.tv-mode .player-pill-icon:focus {
+  transform: scale(1.045);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+body.tv-mode .nav-item:focus {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  transform: translateX(3px);
+}
+
+

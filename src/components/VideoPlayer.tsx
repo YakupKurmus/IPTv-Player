@@ -488,39 +488,108 @@ export const VideoPlayer: React.FC = () => {
     showToast,
   ]);
 
-  // Keyboard shortcuts (incl. Up/Down for Prev/Next Channel in Live TV)
+  // Keyboard & Android TV Remote shortcuts
   useEffect(() => {
     if (!activePlayback) return;
+
+    const showHudAndFocus = () => {
+      setHudVisible(true);
+      if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = window.setTimeout(() => {
+        if (!drawerOpen && !openMenu) setHudVisible(false);
+      }, 4800);
+      window.setTimeout(() => {
+        const btn = document.getElementById('player-play-pause-btn');
+        btn?.focus();
+      }, 40);
+    };
+
+    const handleBackAction = () => {
+      if (openMenu) {
+        setOpenMenu(null);
+      } else if (catPickerOpen) {
+        setCatPickerOpen(false);
+      } else if (drawerOpen) {
+        setDrawerOpen(false);
+      } else if (hudVisible && document.body.classList.contains('tv-mode') && !streamError) {
+        setHudVisible(false);
+      } else {
+        closePlayer();
+      }
+    };
+
+    const handleRemoteAction = (remoteKey: string) => {
+      const v = videoRef.current;
+      if (remoteKey === 'ChannelUp' && isLive) {
+        switchChannel(-1);
+        setHudVisible(true);
+      } else if (remoteKey === 'ChannelDown' && isLive) {
+        switchChannel(1);
+        setHudVisible(true);
+      } else if (remoteKey === 'MediaPlayPause' && v) {
+        if (v.paused) v.play().catch(() => {});
+        else v.pause();
+        setHudVisible(true);
+      } else if (remoteKey === 'MediaPlay' && v) {
+        v.play().catch(() => {});
+      } else if (remoteKey === 'MediaPause' && v) {
+        v.pause();
+        setHudVisible(true);
+      } else if (remoteKey === 'MediaFastForward' && v && !isLive) {
+        v.currentTime = Math.min(v.duration || 0, v.currentTime + 15);
+        setHudVisible(true);
+      } else if (remoteKey === 'MediaRewind' && v && !isLive) {
+        v.currentTime = Math.max(0, v.currentTime - 15);
+        setHudVisible(true);
+      }
+    };
+
     const onKey = (e: KeyboardEvent) => {
       if (
         document.activeElement &&
         (document.activeElement.tagName === 'INPUT' ||
           document.activeElement.tagName === 'TEXTAREA')
       ) {
+        if (e.key === 'Escape') {
+          (document.activeElement as HTMLElement).blur();
+        }
         return;
       }
       const v = videoRef.current;
-      if (e.key === 'Escape') {
-        if (drawerOpen) {
-          setDrawerOpen(false);
-        } else {
-          closePlayer();
-        }
+      if (e.key === 'Escape' || e.key === 'Backspace' || e.key === 'GoBack') {
+        e.preventDefault();
+        handleBackAction();
+      } else if (e.key === 'ChannelUp' || e.key === 'ChannelDown' || e.key.startsWith('Media')) {
+        e.preventDefault();
+        handleRemoteAction(e.key);
+      } else if (e.key === 'Enter' && !hudVisible && !drawerOpen && !streamError) {
+        e.preventDefault();
+        showHudAndFocus();
       } else if (e.key === ' ' && v) {
         e.preventDefault();
         if (v.paused) v.play().catch(() => {});
         else v.pause();
       } else if (e.key === 'm' || e.key === 'M') {
         setMuted((m) => !m);
-      } else if (isLive && (e.key === 'ArrowUp' || e.key === 'PageUp')) {
+      } else if (isLive && !drawerOpen && !hudVisible && (e.key === 'ArrowUp' || e.key === 'PageUp')) {
         e.preventDefault();
         switchChannel(-1);
-      } else if (isLive && (e.key === 'ArrowDown' || e.key === 'PageDown')) {
+      } else if (isLive && !drawerOpen && !hudVisible && (e.key === 'ArrowDown' || e.key === 'PageDown')) {
         e.preventDefault();
         switchChannel(1);
-      } else if (e.key === 'ArrowRight' && v && !isLive) {
+      } else if (isLive && (e.key === 'PageUp' || e.key === 'PageDown')) {
+        e.preventDefault();
+        switchChannel(e.key === 'PageUp' ? -1 : 1);
+      } else if (isLive && !drawerOpen && !hudVisible && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault();
+        if (activePlayback.channel?.category) {
+          setDrawerCategory(activePlayback.channel.category);
+        }
+        setDrawerOpen(true);
+        setHudVisible(true);
+      } else if (e.key === 'ArrowRight' && v && !isLive && !hudVisible) {
         v.currentTime = Math.min(v.duration || 0, v.currentTime + 10);
-      } else if (e.key === 'ArrowLeft' && v && !isLive) {
+      } else if (e.key === 'ArrowLeft' && v && !isLive && !hudVisible) {
         v.currentTime = Math.max(0, v.currentTime - 10);
       } else if (e.key === 'f' || e.key === 'F') {
         if (!document.fullscreenElement) {
@@ -530,9 +599,22 @@ export const VideoPlayer: React.FC = () => {
         }
       }
     };
+
+    const onTvBack = () => handleBackAction();
+    const onRemoteKey = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ key: string }>).detail;
+      if (detail?.key) handleRemoteAction(detail.key);
+    };
+
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [activePlayback, closePlayer, drawerOpen, isLive, switchChannel]);
+    window.addEventListener('emsny-tv-back', onTvBack);
+    window.addEventListener('emsny-remote-key', onRemoteKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('emsny-tv-back', onTvBack);
+      window.removeEventListener('emsny-remote-key', onRemoteKey);
+    };
+  }, [activePlayback, closePlayer, drawerOpen, openMenu, catPickerOpen, hudVisible, streamError, isLive, switchChannel]);
 
   if (!activePlayback) return null;
 
@@ -543,7 +625,7 @@ export const VideoPlayer: React.FC = () => {
     if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
     hideTimerRef.current = window.setTimeout(() => {
       if (!drawerOpen && !openMenu) setHudVisible(false);
-    }, 3600);
+    }, 4200);
   };
 
   const togglePlay = () => {
@@ -740,6 +822,7 @@ export const VideoPlayer: React.FC = () => {
 
       {streamError && (
         <div
+          data-player-error="true"
           style={{
             position: 'fixed',
             inset: 0,
