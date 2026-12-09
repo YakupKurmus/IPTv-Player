@@ -1,6 +1,7 @@
 import React from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { Sidebar } from './components/Sidebar';
+import { MobileTabBar, MobileTopBar } from './components/MobileNav';
 import { StartView } from './components/StartView';
 import { LiveTvView } from './components/LiveTvView';
 import { SeriesView } from './components/SeriesView';
@@ -61,7 +62,9 @@ const AppWorkspace: React.FC = () => {
   return (
     <div className="app-shell">
       <Sidebar />
+      <MobileTopBar />
       {renderMainView()}
+      <MobileTabBar />
       {detailKey && <DetailOverlay key={detailKey} />}
       <VideoPlayer />
       <MultiViewModal />

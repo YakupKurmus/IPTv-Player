@@ -1,36 +1,37 @@
 # Emsny-IpTv
 
-Moderner IPTV-Player als **Electron Desktop-App (macOS / Windows / Linux)** und **Web-App** — aufgebaut mit React, TypeScript, Vite, HLS.js, MPEGTS.js und einem integrierten Express-IPTV-Proxy (CORS-frei für M3U8, Xtream Codes & XMLTV EPG).
+Moderner IPTV-Player für **iPhone / iPad (iOS)**, **macOS / Windows / Linux (Electron)** und **Web** — aufgebaut mit React, TypeScript, Vite, Capacitor iOS, HLS.js, MPEGTS.js und einem integrierten Express-IPTV-Proxy.
 
 ## Funktionen
 
-- **Navigation & Dark-Glass-UI:** Einklappbare Seitenleiste mit *Start*, *Favoriten*, aufklappbaren Playlists (*Live TV*, *Serien*, *Filme*), *TV-Programmführer*, *Downloads*, *Aufnahmen*, *Einstellungen* und *+ Playlist hinzufügen*
-- **IPTV-Quellen:** M3U / M3U8 (URL & lokale Datei), Xtream Codes API (`player_api.php`), XMLTV EPG (inkl. `.gz`-Dekomprimierung) sowie Plex/Jellyfin/Emby-Konfiguration
-- **TV-Programmführer (EPG):** Vollbild-Zeitleiste (*Heute*), Kategorie-Dropdown (*Kürzlich gesehen*, *Favoriten*, *Kategorien*), Programmsuche, *Farbenfroh*/*Graustufen* & *Liste*/*Gitter*
+- **Dark-Glass-UI (Desktop & iPhone):** Einklappbare Seitenleiste am Desktop & schwebende iOS Bottom-Tab-Bar + Safe-Area-Support auf dem iPhone
+- **IPTV-Quellen:** M3U / M3U8 (URL, lokale Datei & Text-Import), Xtream Codes API (`player_api.php` + `get.php`-Fallback), XMLTV EPG (inkl. `.xml.gz`) sowie Plex/Jellyfin/Emby
+- **CORS-freier `http://`-Support:** Integrierter lokaler Proxy/IPC in der Desktop-App & natives iOS `CapacitorHttp` (`NSURLSession`) + `NSAllowsArbitraryLoads` in der iPhone-App
+- **TV-Programmführer (EPG):** Vollbild-Zeitleiste (*Heute*), Kategorie-Dropdown, Programmsuche, *Farbenfroh*/*Graustufen* & *Liste*/*Gitter*
 - **Filme & Serien (VOD):** Full-Bleed-Detailansichten mit Bewertungen, Besetzung, Staffel-/Episoden-Auswahl, *Weiterschauen*, Favoriten & Downloads
-- **Video-Player & Multi-View:** HLS.js + MPEGTS.js + HTML5, Qualitätsauswahl (`4K`/Auto), Bild-in-Bild, Untertitel (anpassbare Schriftgröße), Sender-/Episoden-Drawer & Multi-View (bis zu 4 Streams gleichzeitig)
-- **Einstellungen & Backup:** Thema (*System* / *Hell* / *Dunkel*), Namen bereinigen, User-Agent, Live-Stream-Format (`TS` / `M3U8`), Pufferdauer, EPG-Verwaltung & JSON-Backup Export/Import
+- **Live-TV-Player & Multi-View:** Vorheriger/Nächster Kanal, Kanalliste neben Favoriten mit Kategorie-Auswahl ganz oben, HLS.js / MPEGTS.js / nativer iOS AVPlayer, Qualitätsauswahl, Bild-in-Bild, Untertitel & Multi-View (bis zu 4 Streams)
 
-## Starten
+## Installation auf dem iPhone (iOS)
 
-### 1. Abhängigkeiten installieren
+### Weg 1: Fertige `.ipa`-Datei per Sideloadly / AltStore / SideStore
+1. Lade `Emsny-IpTv-1.1.0-iOS.ipa` vom neuesten [GitHub Release](https://github.com/YakupKurmus/IPTv-Player/releases) herunter.
+2. Installiere die `.ipa` auf dein iPhone mit **Sideloadly**, **AltStore** oder **SideStore** (funktioniert mit jeder normalen kostenlosen Apple-ID).
+3. Auf dem iPhone unter **Einstellungen → Allgemein → VPN & Geräteverwaltung** deiner Apple-ID vertrauen — fertig!
+
+### Weg 2: Direkt über Xcode auf deinem Mac
+```bash
+git clone https://github.com/YakupKurmus/IPTv-Player.git
+cd IPTv-Player
+npm install
+npm run ios:open
+```
+In Xcode unter **Signing & Capabilities** dein Team (Apple-ID) auswählen, iPhone per USB anschließen und **▶ Run** klicken.
+
+## Desktop & Web starten
+
 ```bash
 npm install
+npm run dev           # Web-App + lokaler IPTV-Proxy
+npm run dev:electron  # macOS / Desktop-App (Electron)
+npm run build:mac     # Installierbare macOS .dmg / .zip bauen
 ```
-
-### 2. Als Web-App starten (Frontend + Proxy-Server)
-```bash
-npm run dev
-```
-Öffne anschließend `http://localhost:5173`.
-
-### 3. Als macOS / Desktop-App (Electron) starten
-```bash
-npm run dev:electron
-```
-
-### 4. Als installierbare macOS-App (`.dmg` / `.zip`) bauen
-```bash
-npm run build:mac
-```
-Für Windows (`npm run build:win`) oder Linux (`npm run build:linux`). Die fertige App liegt danach im Ordner `release/`.

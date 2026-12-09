@@ -198,7 +198,15 @@ export const VideoPlayer: React.FC = () => {
 
     cleanup();
 
-    if (isTs && mpegts.isSupported()) {
+    const isAppleNativeHls =
+      isHls &&
+      /iPad|iPhone|iPod/.test(navigator.userAgent) &&
+      Boolean(video.canPlayType('application/vnd.apple.mpegurl'));
+
+    if (isAppleNativeHls) {
+      video.src = streamUrl;
+      video.play().catch(() => {});
+    } else if (isTs && mpegts.isSupported()) {
       const player = mpegts.createPlayer({
         type: 'mpegts',
         isLive: activePlayback.type === 'live',

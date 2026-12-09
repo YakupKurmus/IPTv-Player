@@ -1,3 +1,4 @@
+import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import type {
   EpgProgram,
   LiveChannel,
@@ -31,6 +32,14 @@ if (typeof window !== 'undefined' && window.emsnyDesktop?.getProxyPort) {
     .catch(() => {});
 }
 
+export function isNativeMobileApp(): boolean {
+  try {
+    return Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+}
+
 export function getApiBase(): string {
   if (typeof window !== 'undefined' && window.emsnyDesktop?.isElectron) {
     if (cachedElectronPort) return `http://127.0.0.1:${cachedElectronPort}`;
@@ -44,6 +53,7 @@ export function getApiBase(): string {
 function isStaticHosted(): boolean {
   if (typeof window === 'undefined') return false;
   if (window.emsnyDesktop?.isElectron) return false;
+  if (isNativeMobileApp()) return false;
   return window.location.hostname.endsWith('github.io');
 }
 
@@ -86,7 +96,8 @@ export function buildProxyStreamUrl(targetUrl: string, userAgent?: string): stri
     return targetUrl;
   }
   const normalized = normalizeHttpUrl(targetUrl);
-  if (isStaticHosted()) {
+  // On native iPhone/iPad (Capacitor) and static web hosting, pass stream URL directly to AVPlayer/video
+  if (isNativeMobileApp() || isStaticHosted()) {
     return normalized;
   }
   const params = new URLSearchParams({ url: normalized });
@@ -98,6 +109,24 @@ async function fetchViaProxy(targetUrl: string, userAgent?: string): Promise<str
   const normalized = normalizeHttpUrl(targetUrl);
   if (!normalized) {
     throw new Error('Keine gültige Server-URL angegeben.');
+  }
+
+  // 0. Native iPhone / iPad (Capacitor iOS): use native URLSession via CapacitorHttp (no CORS / no Mixed Content!)
+  if (isNativeMobileApp()) {
+    const res = await CapacitorHttp.get({
+      url: normalized,
+      headers: {
+        'User-Agent': userAgent || 'VLC/3.0.18 LibVLC/3.0.18',
+        Accept: '*/*',
+      },
+      responseType: 'text',
+      connectTimeout: 30000,
+      readTimeout: 120000,
+    });
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error(`Server-Fehler HTTP ${res.status}`);
+    }
+    return typeof res.data === 'string' ? res.data : JSON.stringify(res.data);
   }
 
   // 1. Electron Desktop App: use direct main-process IPC (zero CORS, zero Mixed Content, self-signed TLS OK)
