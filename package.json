@@ -16,7 +16,7 @@
     "build:mac": "npm run build && electron-builder --mac --publish never",
     "build:win": "npm run build && electron-builder --win --publish never",
     "build:linux": "npm run build && electron-builder --linux --publish never",
-    "ios:sync": "npm run build && npx cap sync ios",
+    "ios:sync": "npm run build && npx cap sync ios && node -e \"const fs=require('fs'),p='ios/App/CapApp-SPM/Package.swift';fs.writeFileSync(p,fs.readFileSync(p,'utf8').replace(/exact:\\s*\\\"9\\.[^\\\"]+\\\"/g,'exact: \\\"8.6.8\\\"'));\"",
     "ios:open": "npm run ios:sync && npx cap open ios",
     "lint": "oxlint",
     "preview": "vite preview"
