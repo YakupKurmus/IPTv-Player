@@ -2,8 +2,10 @@ package com.emsny.iptv;
 
 import android.annotation.SuppressLint;
 import android.app.UiModeManager;
+import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -23,12 +25,14 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.webkit.WebViewAssetLoader;
 import com.getcapacitor.BridgeActivity;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
     private boolean isTelevision = false;
     private WebView fallbackWebView = null;
     private LocalStreamProxy localStreamProxy = null;
     private int streamProxyPort = 0;
+    private NativeHardwarePlayer hardwarePlayer = null;
 
     private class AndroidBridgeApi {
         @JavascriptInterface
@@ -40,11 +44,80 @@ public class MainActivity extends BridgeActivity {
         public boolean isAndroidTv() {
             return isTelevision;
         }
+
+        @JavascriptInterface
+        public boolean hasNativePlayer() {
+            return hardwarePlayer != null;
+        }
+
+        @JavascriptInterface
+        public void playNative(String url, String userAgent, boolean isLive, long startAtMs, boolean fillMode) {
+            if (hardwarePlayer != null) {
+                hardwarePlayer.play(getActiveWebView(), url, userAgent, isLive, startAtMs, fillMode);
+            }
+        }
+
+        @JavascriptInterface
+        public void stopNativePlayer() {
+            if (hardwarePlayer != null) {
+                hardwarePlayer.stop();
+            }
+        }
+
+        @JavascriptInterface
+        public void setNativePaused(boolean paused) {
+            if (hardwarePlayer != null) {
+                hardwarePlayer.setPaused(paused);
+            }
+        }
+
+        @JavascriptInterface
+        public void setNativeVolume(float volume) {
+            if (hardwarePlayer != null) {
+                hardwarePlayer.setVolume(volume);
+            }
+        }
+
+        @JavascriptInterface
+        public void seekNative(long positionMs) {
+            if (hardwarePlayer != null) {
+                hardwarePlayer.seekTo(positionMs);
+            }
+        }
+
+        @JavascriptInterface
+        public void setNativeFillMode(boolean fill) {
+            if (hardwarePlayer != null) {
+                hardwarePlayer.setFillMode(fill);
+            }
+        }
+
+        @JavascriptInterface
+        public void selectNativeAudioTrack(int trackIndex) {
+            if (hardwarePlayer != null) {
+                hardwarePlayer.selectAudioTrack(trackIndex);
+            }
+        }
+
+        @JavascriptInterface
+        public void openExternalPlayer(String url, String title) {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Intent.ACTION_VIEW);
+                    intent.setDataAndType(Uri.parse(url), "video/*");
+                    if (title != null && !title.isEmpty()) {
+                        intent.putExtra("title", title);
+                    }
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(Intent.createChooser(intent, "Mit Hardware-Player öffnen"));
+                } catch (Throwable ignored) {
+                }
+            });
+        }
     }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        // Detect TV & start local stream proxy BEFORE super.onCreate so Bridge WebView gets it immediately
         try {
             UiModeManager uiModeManager = (UiModeManager) getSystemService(UI_MODE_SERVICE);
             isTelevision = uiModeManager != null
@@ -60,16 +133,19 @@ public class MainActivity extends BridgeActivity {
             streamProxyPort = 0;
         }
 
+        try {
+            hardwarePlayer = new NativeHardwarePlayer(this, this::dispatchNativePlayerEvent);
+        } catch (Throwable ignored) {
+            hardwarePlayer = null;
+        }
+
         super.onCreate(savedInstanceState);
 
         try {
-            // Keep screen awake during Live TV / VOD playback
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         } catch (Throwable ignored) {
         }
 
-        // Intercept hardware Back key (TV Remote / Android back) so Player, Kanalliste,
-        // and Modals close cleanly before exiting the app.
         try {
             getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
                 @Override
@@ -97,10 +173,25 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    /**
-     * Protect Capacitor Bridge startup on Android TV / Fire TV / older WebViews.
-     * If Capacitor Bridge throws, seamlessly fall back to a direct hardware-accelerated WebView.
-     */
+    private void dispatchNativePlayerEvent(String jsonPayload) {
+        try {
+            WebView webView = getActiveWebView();
+            if (webView == null) return;
+            String quoted = JSONObject.quote(jsonPayload);
+            String js =
+                "window.dispatchEvent(new CustomEvent('emsny-native-player',{detail:JSON.parse(" +
+                quoted +
+                ")}));";
+            webView.post(() -> {
+                try {
+                    webView.evaluateJavascript(js, null);
+                } catch (Throwable ignored) {
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
     @Override
     protected void load() {
         try {
@@ -217,7 +308,19 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onStop() {
+        if (hardwarePlayer != null) {
+            hardwarePlayer.setPaused(true);
+        }
+        super.onStop();
+    }
+
+    @Override
     public void onDestroy() {
+        if (hardwarePlayer != null) {
+            hardwarePlayer.release();
+            hardwarePlayer = null;
+        }
         if (localStreamProxy != null) {
             localStreamProxy.stop();
             localStreamProxy = null;

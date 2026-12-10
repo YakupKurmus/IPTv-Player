@@ -2571,5 +2571,25 @@ body.tv-mode .nav-item:focus {
   color: #ffffff !important;
 }
 
+/* Transparent WebView HUD over Android native hardware SurfaceView (Media3 ExoPlayer) */
+html.native-player-active,
+body.native-player-active,
+body.native-player-active #root,
+body.native-player-active .app-shell,
+body.native-player-active .player-overlay {
+  background: transparent !important;
+}
+
+body.native-player-active .app-shell > :not(.player-overlay):not(.toast-banner) {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+body.native-player-active .player-video {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+
 
 

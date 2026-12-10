@@ -21,6 +21,21 @@ declare global {
     emsnyAndroid?: {
       getProxyPort: () => number;
       isAndroidTv: () => boolean;
+      hasNativePlayer?: () => boolean;
+      playNative?: (
+        url: string,
+        userAgent: string,
+        isLive: boolean,
+        startAtMs: number,
+        fillMode: boolean
+      ) => void;
+      stopNativePlayer?: () => void;
+      setNativePaused?: (paused: boolean) => void;
+      setNativeVolume?: (volume: number) => void;
+      seekNative?: (positionMs: number) => void;
+      setNativeFillMode?: (fill: boolean) => void;
+      selectNativeAudioTrack?: (trackIndex: number) => void;
+      openExternalPlayer?: (url: string, title: string) => void;
     };
     __emsnyAndroidProxyPort?: number;
   }

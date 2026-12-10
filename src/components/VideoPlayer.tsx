@@ -10,6 +10,7 @@ import {
   ChevronDown,
   Columns2,
   Download,
+  ExternalLink,
   Heart,
   List,
   ListVideo,
@@ -36,6 +37,15 @@ type FormatOverride = 'auto' | 'm3u8' | 'ts';
 function isAppleMobilePlatform(): boolean {
   if (typeof navigator === 'undefined') return false;
   return /iPad|iPhone|iPod/.test(navigator.userAgent) || isNativeIosApp();
+}
+
+function hasAndroidHardwarePlayer(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return Boolean(window.emsnyAndroid?.hasNativePlayer?.());
+  } catch {
+    return false;
+  }
 }
 
 function detectStreamKind(url: string): 'm3u8' | 'ts' | 'other' {
@@ -143,6 +153,8 @@ export const VideoPlayer: React.FC = () => {
   const mediaRecoveryTriedRef = useRef(false);
   const failureHandlerRef = useRef<(reason: string) => void>(() => {});
   const lastPlaybackKeyRef = useRef<string>('');
+  const lastResolvedUrlRef = useRef<string>('');
+  const nativeReadyRef = useRef(false);
 
   const [isPlaying, setIsPlaying] = useState(true);
   const [muted, setMuted] = useState(false);
@@ -164,9 +176,14 @@ export const VideoPlayer: React.FC = () => {
   const [slowBufferHint, setSlowBufferHint] = useState(false);
   const [formatOverride, setFormatOverride] = useState<FormatOverride>('auto');
   const [retryNonce, setRetryNonce] = useState(0);
-  const [activeFormatLabel, setActiveFormatLabel] = useState<'HLS' | 'TS' | 'NATIV'>('HLS');
+  const [activeFormatLabel, setActiveFormatLabel] = useState<'HLS' | 'TS' | 'NATIV' | 'HW'>('HLS');
+  const [nativeVideoCodec, setNativeVideoCodec] = useState('');
+  const [nativeAudioCodec, setNativeAudioCodec] = useState('');
+  const [nativeResolution, setNativeResolution] = useState('');
+  const [nativeAudioTracks, setNativeAudioTracks] = useState<Array<{ index: number; label: string }>>([]);
 
   const isLive = activePlayback?.type === 'live';
+  const useAndroidHwPlayer = hasAndroidHardwarePlayer();
 
   // Reset per-channel format override and fallback state when switching items
   const playbackKey = activePlayback ? `${activePlayback.itemId}::${activePlayback.streamUrl}` : '';
@@ -272,6 +289,17 @@ export const VideoPlayer: React.FC = () => {
     setStreamError(null);
   }, [clearLoadingTimers]);
 
+  // Keep native hardware player volume/mute and fillMode synced
+  useEffect(() => {
+    if (!useAndroidHwPlayer || !activePlayback) return;
+    window.emsnyAndroid?.setNativeVolume?.(muted ? 0 : volume);
+  }, [useAndroidHwPlayer, activePlayback, muted, volume]);
+
+  useEffect(() => {
+    if (!useAndroidHwPlayer || !activePlayback) return;
+    window.emsnyAndroid?.setNativeFillMode?.(fillMode);
+  }, [useAndroidHwPlayer, activePlayback, fillMode]);
+
   useEffect(() => {
     if (!activePlayback || !videoRef.current) return;
     const video = videoRef.current;
@@ -282,7 +310,12 @@ export const VideoPlayer: React.FC = () => {
     setSlowBufferHint(false);
     setQualityLevels([]);
     setSelectedQuality(-1);
+    setNativeVideoCodec('');
+    setNativeAudioCodec('');
+    setNativeResolution('');
+    setNativeAudioTracks([]);
     mediaRecoveryTriedRef.current = false;
+    nativeReadyRef.current = false;
 
     const rawUrl = activePlayback.streamUrl;
     const isAppleMobile = isAppleMobilePlatform();
@@ -293,6 +326,7 @@ export const VideoPlayer: React.FC = () => {
       settings.preferredLiveFormat,
       isAppleMobile
     );
+    lastResolvedUrlRef.current = resolvedRawUrl;
 
     const isDirectPublicHls =
       resolvedRawUrl.includes('mux.dev') ||
@@ -306,7 +340,7 @@ export const VideoPlayer: React.FC = () => {
 
     const isTs = effectiveFormat === 'ts';
     const isHls = effectiveFormat === 'm3u8';
-    setActiveFormatLabel(isHls ? 'HLS' : isTs ? 'TS' : 'NATIV');
+    setActiveFormatLabel(useAndroidHwPlayer ? 'HW' : isHls ? 'HLS' : isTs ? 'TS' : 'NATIV');
 
     const handleFailure = (reason: string) => {
       if (cancelled) return;
@@ -339,9 +373,28 @@ export const VideoPlayer: React.FC = () => {
 
     failureHandlerRef.current = handleFailure;
 
+    const removeNativePlayerClasses = () => {
+      document.documentElement.classList.remove('native-player-active');
+      document.body.classList.remove('native-player-active');
+    };
+
+    let onNativeEvent: ((evt: Event) => void) | null = null;
+
     const cleanup = () => {
       cancelled = true;
       clearLoadingTimers();
+      if (onNativeEvent) {
+        window.removeEventListener('emsny-native-player', onNativeEvent);
+        onNativeEvent = null;
+      }
+      if (useAndroidHwPlayer) {
+        try {
+          window.emsnyAndroid?.stopNativePlayer?.();
+        } catch {
+          // ignore
+        }
+        removeNativePlayerClasses();
+      }
       if (hlsRef.current) {
         try {
           hlsRef.current.destroy();
@@ -376,19 +429,89 @@ export const VideoPlayer: React.FC = () => {
 
     // Show quick format/retry helper if stream takes longer than 4.5s
     slowHintTimerRef.current = window.setTimeout(() => {
-      if (!cancelled && video.readyState < 2) {
+      if (!cancelled && (useAndroidHwPlayer ? !nativeReadyRef.current : video.readyState < 2)) {
         setSlowBufferHint(true);
       }
     }, 4500);
 
     // Watchdog: if initial buffering stalls for 14s, try fallback format automatically
     stallTimerRef.current = window.setTimeout(() => {
-      if (!cancelled && video.readyState < 2) {
+      if (!cancelled && (useAndroidHwPlayer ? !nativeReadyRef.current : video.readyState < 2)) {
         handleFailure(
           'Stream reagiert sehr langsam oder antwortet nicht. Wechsle das Format (M3U8/TS) oder versuche es erneut.'
         );
       }
     }, 14000);
+
+    // 1. Android / Android TV: Native Media3 Hardware Audio & Video Player (MediaCodec + AudioTrack!)
+    if (useAndroidHwPlayer && window.emsnyAndroid?.playNative) {
+      document.documentElement.classList.add('native-player-active');
+      document.body.classList.add('native-player-active');
+
+      onNativeEvent = (evt: Event) => {
+        if (cancelled) return;
+        const data = (evt as CustomEvent<{
+          type: 'state' | 'error';
+          isBuffering?: boolean;
+          isPlaying?: boolean;
+          currentTime?: number;
+          duration?: number;
+          width?: number;
+          height?: number;
+          videoCodec?: string;
+          audioCodec?: string;
+          audioTracks?: Array<{ index: number; label: string }>;
+          message?: string;
+        }>).detail;
+        if (!data) return;
+
+        if (data.type === 'error') {
+          handleFailure(data.message || 'Hardware-Player konnte den Stream nicht abspielen.');
+          return;
+        }
+
+        if (typeof data.isPlaying === 'boolean') {
+          setIsPlaying(data.isPlaying);
+        }
+        if (typeof data.isBuffering === 'boolean') {
+          if (!data.isBuffering || data.isPlaying) {
+            nativeReadyRef.current = true;
+            clearLoadingTimers();
+            setIsBuffering(false);
+            setStreamError(null);
+          } else {
+            setIsBuffering(true);
+          }
+        }
+        if (typeof data.currentTime === 'number' && Number.isFinite(data.currentTime)) {
+          setCurrentTime(data.currentTime);
+        }
+        if (typeof data.duration === 'number' && Number.isFinite(data.duration) && data.duration > 0) {
+          setDuration(data.duration);
+          if (!isLive && typeof data.currentTime === 'number' && Math.floor(data.currentTime) % 5 === 0) {
+            updatePlaybackProgress(activePlayback.itemId, data.currentTime, data.duration);
+          }
+        }
+        if (data.height && data.height > 0) {
+          setNativeResolution(data.height >= 2160 ? '4K' : `${data.height}p`);
+        }
+        if (data.videoCodec) setNativeVideoCodec(data.videoCodec);
+        if (data.audioCodec) setNativeAudioCodec(data.audioCodec);
+        if (Array.isArray(data.audioTracks)) setNativeAudioTracks(data.audioTracks);
+      };
+
+      window.addEventListener('emsny-native-player', onNativeEvent);
+      window.emsnyAndroid.playNative(
+        resolvedRawUrl,
+        settings.userAgent || 'VLC/3.0.18 LibVLC/3.0.18',
+        isLive,
+        Math.round((activePlayback.startAtSeconds || 0) * 1000),
+        fillMode
+      );
+      window.emsnyAndroid.setNativeVolume?.(muted ? 0 : volume);
+
+      return cleanup;
+    }
 
     const isAppleNativeHls =
       isHls &&
@@ -478,6 +601,7 @@ export const VideoPlayer: React.FC = () => {
   }, [
     activePlayback,
     isLive,
+    useAndroidHwPlayer,
     formatOverride,
     retryNonce,
     settings.bufferDurationSec,
@@ -486,6 +610,7 @@ export const VideoPlayer: React.FC = () => {
     settings.userAgent,
     clearLoadingTimers,
     showToast,
+    updatePlaybackProgress,
   ]);
 
   // Keyboard & Android TV Remote shortcuts
@@ -518,28 +643,61 @@ export const VideoPlayer: React.FC = () => {
       }
     };
 
-    const handleRemoteAction = (remoteKey: string) => {
+    const togglePlayState = () => {
+      if (useAndroidHwPlayer) {
+        const nextPlaying = !isPlaying;
+        setIsPlaying(nextPlaying);
+        window.emsnyAndroid?.setNativePaused?.(!nextPlaying);
+        return;
+      }
       const v = videoRef.current;
+      if (!v) return;
+      if (v.paused) v.play().catch(() => {});
+      else v.pause();
+    };
+
+    const seekByDelta = (deltaSec: number) => {
+      if (useAndroidHwPlayer) {
+        const target = Math.max(0, Math.min(duration || currentTime + Math.max(0, deltaSec), currentTime + deltaSec));
+        setCurrentTime(target);
+        window.emsnyAndroid?.seekNative?.(Math.round(target * 1000));
+        return;
+      }
+      const v = videoRef.current;
+      if (!v) return;
+      v.currentTime = Math.max(0, Math.min(v.duration || 0, v.currentTime + deltaSec));
+    };
+
+    const handleRemoteAction = (remoteKey: string) => {
       if (remoteKey === 'ChannelUp' && isLive) {
         switchChannel(-1);
         setHudVisible(true);
       } else if (remoteKey === 'ChannelDown' && isLive) {
         switchChannel(1);
         setHudVisible(true);
-      } else if (remoteKey === 'MediaPlayPause' && v) {
-        if (v.paused) v.play().catch(() => {});
-        else v.pause();
+      } else if (remoteKey === 'MediaPlayPause') {
+        togglePlayState();
         setHudVisible(true);
-      } else if (remoteKey === 'MediaPlay' && v) {
-        v.play().catch(() => {});
-      } else if (remoteKey === 'MediaPause' && v) {
-        v.pause();
+      } else if (remoteKey === 'MediaPlay') {
+        if (useAndroidHwPlayer) {
+          setIsPlaying(true);
+          window.emsnyAndroid?.setNativePaused?.(false);
+        } else {
+          videoRef.current?.play().catch(() => {});
+        }
+      } else if (remoteKey === 'MediaPause') {
+        if (useAndroidHwPlayer) {
+          setIsPlaying(false);
+          window.emsnyAndroid?.setNativePaused?.(true);
+        } else {
+          videoRef.current?.pause();
+        }
         setHudVisible(true);
-      } else if (remoteKey === 'MediaFastForward' && v && !isLive) {
-        v.currentTime = Math.min(v.duration || 0, v.currentTime + 15);
+      } else if (remoteKey === 'MediaFastForward' && !isLive) {
+        seekByDelta(15);
         setHudVisible(true);
-      } else if (remoteKey === 'MediaRewind' && v && !isLive) {
-        v.currentTime = Math.max(0, v.currentTime - 15);
+      } else if (remoteKey === 'MediaRewind' && !isLive) {
+        seekByDelta(-15);
         setHudVisible(true);
       }
     };
@@ -555,7 +713,6 @@ export const VideoPlayer: React.FC = () => {
         }
         return;
       }
-      const v = videoRef.current;
       if (e.key === 'Escape' || e.key === 'Backspace' || e.key === 'GoBack') {
         e.preventDefault();
         handleBackAction();
@@ -565,10 +722,9 @@ export const VideoPlayer: React.FC = () => {
       } else if (e.key === 'Enter' && !hudVisible && !drawerOpen && !streamError) {
         e.preventDefault();
         showHudAndFocus();
-      } else if (e.key === ' ' && v) {
+      } else if (e.key === ' ') {
         e.preventDefault();
-        if (v.paused) v.play().catch(() => {});
-        else v.pause();
+        togglePlayState();
       } else if (e.key === 'm' || e.key === 'M') {
         setMuted((m) => !m);
       } else if (isLive && !drawerOpen && !hudVisible && (e.key === 'ArrowUp' || e.key === 'PageUp')) {
@@ -587,10 +743,10 @@ export const VideoPlayer: React.FC = () => {
         }
         setDrawerOpen(true);
         setHudVisible(true);
-      } else if (e.key === 'ArrowRight' && v && !isLive && !hudVisible) {
-        v.currentTime = Math.min(v.duration || 0, v.currentTime + 10);
-      } else if (e.key === 'ArrowLeft' && v && !isLive && !hudVisible) {
-        v.currentTime = Math.max(0, v.currentTime - 10);
+      } else if (e.key === 'ArrowRight' && !isLive && !hudVisible) {
+        seekByDelta(10);
+      } else if (e.key === 'ArrowLeft' && !isLive && !hudVisible) {
+        seekByDelta(-10);
       } else if (e.key === 'f' || e.key === 'F') {
         if (!document.fullscreenElement) {
           document.documentElement.requestFullscreen().catch(() => {});
@@ -614,7 +770,21 @@ export const VideoPlayer: React.FC = () => {
       window.removeEventListener('emsny-tv-back', onTvBack);
       window.removeEventListener('emsny-remote-key', onRemoteKey);
     };
-  }, [activePlayback, closePlayer, drawerOpen, openMenu, catPickerOpen, hudVisible, streamError, isLive, switchChannel]);
+  }, [
+    activePlayback,
+    closePlayer,
+    drawerOpen,
+    openMenu,
+    catPickerOpen,
+    hudVisible,
+    streamError,
+    isLive,
+    isPlaying,
+    currentTime,
+    duration,
+    useAndroidHwPlayer,
+    switchChannel,
+  ]);
 
   if (!activePlayback) return null;
 
@@ -629,6 +799,12 @@ export const VideoPlayer: React.FC = () => {
   };
 
   const togglePlay = () => {
+    if (useAndroidHwPlayer) {
+      const nextPlaying = !isPlaying;
+      setIsPlaying(nextPlaying);
+      window.emsnyAndroid?.setNativePaused?.(!nextPlaying);
+      return;
+    }
     const v = videoRef.current;
     if (!v) return;
     if (v.paused) {
@@ -661,7 +837,10 @@ export const VideoPlayer: React.FC = () => {
   };
 
   const canSwitchLiveFormat = isLive && canConvertLiveFormat(activePlayback.streamUrl);
-  const nextToggleFormat: 'm3u8' | 'ts' = activeFormatLabel === 'HLS' ? 'ts' : 'm3u8';
+  const nextToggleFormat: 'm3u8' | 'ts' =
+    (lastResolvedUrlRef.current || activePlayback.streamUrl).toLowerCase().includes('.m3u8')
+      ? 'ts'
+      : 'm3u8';
 
   const handleToggleFormat = () => {
     fallbackTriedRef.current = true;
@@ -677,6 +856,13 @@ export const VideoPlayer: React.FC = () => {
     setStreamError(null);
     setIsBuffering(true);
     setRetryNonce((n) => n + 1);
+    setOpenMenu(null);
+  };
+
+  const handleOpenExternalPlayer = () => {
+    const target = lastResolvedUrlRef.current || activePlayback.streamUrl;
+    window.emsnyAndroid?.stopNativePlayer?.();
+    window.emsnyAndroid?.openExternalPlayer?.(target, activePlayback.title);
     setOpenMenu(null);
   };
 
@@ -858,6 +1044,16 @@ export const VideoPlayer: React.FC = () => {
                 <span>Auf {nextToggleFormat.toUpperCase()} wechseln</span>
               </button>
             )}
+            {useAndroidHwPlayer && (
+              <button
+                className="pill-action-btn"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                onClick={handleOpenExternalPlayer}
+              >
+                <ExternalLink size={14} />
+                <span>Externer Player (VLC / System)</span>
+              </button>
+            )}
             <button className="pill-action-btn" onClick={closePlayer}>
               Zurück zur Übersicht
             </button>
@@ -1027,6 +1223,15 @@ export const VideoPlayer: React.FC = () => {
                     <Maximize2 size={14} />
                     <span>Seitenverhältnis: {fillMode ? 'Ausfüllen' : 'Original'}</span>
                   </button>
+                  {useAndroidHwPlayer && (
+                    <button
+                      className="dropdown-item"
+                      onClick={handleOpenExternalPlayer}
+                    >
+                      <ExternalLink size={14} />
+                      <span>Externer Player (VLC / System)</span>
+                    </button>
+                  )}
                   <button
                     className="dropdown-item"
                     onClick={() => {
@@ -1080,13 +1285,19 @@ export const VideoPlayer: React.FC = () => {
               </h2>
               <div className="player-tech-badges">
                 <span className="tech-badge">{activePlayback.playlistName}</span>
-                <span className="tech-badge">{activeFormatLabel}</span>
-                {activePlayback.quality && (
-                  <span className="tech-badge">{activePlayback.quality}</span>
+                <span className="tech-badge">
+                  {useAndroidHwPlayer
+                    ? nativeVideoCodec
+                      ? `HW · ${nativeVideoCodec}`
+                      : 'HW PLAYER'
+                    : activeFormatLabel}
+                </span>
+                {(nativeResolution || activePlayback.quality) && (
+                  <span className="tech-badge">{nativeResolution || activePlayback.quality}</span>
                 )}
                 {activePlayback.fps && <span className="tech-badge">{activePlayback.fps}</span>}
-                {activePlayback.audioFormat && (
-                  <span className="tech-badge">{activePlayback.audioFormat}</span>
+                {(nativeAudioCodec || activePlayback.audioFormat) && (
+                  <span className="tech-badge">{nativeAudioCodec || activePlayback.audioFormat}</span>
                 )}
               </div>
             </div>
@@ -1184,18 +1395,41 @@ export const VideoPlayer: React.FC = () => {
                 >
                   <Subtitles size={16} />
                 </button>
-                <button
-                  className="player-pill-icon"
-                  onClick={() =>
-                    showToast({
-                      variant: 'info',
-                      message: `Audiospur: ${settings.preferredAudioLang} (${activePlayback.audioFormat || 'STEREO'})`,
-                    })
-                  }
-                  title="Audiospur"
-                >
-                  <AudioWaveform size={16} />
-                </button>
+                <div style={{ position: 'relative' }}>
+                  <button
+                    className="player-pill-icon"
+                    onClick={() => {
+                      if (useAndroidHwPlayer && nativeAudioTracks.length > 0) {
+                        setOpenMenu(openMenu === 'audio' ? null : 'audio');
+                      } else {
+                        showToast({
+                          variant: 'info',
+                          message: `Audiospur: ${settings.preferredAudioLang} (${nativeAudioCodec || activePlayback.audioFormat || 'STEREO'})`,
+                        });
+                      }
+                    }}
+                    title="Audiospur"
+                  >
+                    <AudioWaveform size={16} />
+                  </button>
+                  {openMenu === 'audio' && nativeAudioTracks.length > 0 && (
+                    <div className="player-popover" style={{ top: 'auto', bottom: 44, right: 0 }}>
+                      {nativeAudioTracks.map((trk) => (
+                        <button
+                          key={trk.index}
+                          className="dropdown-item"
+                          onClick={() => {
+                            window.emsnyAndroid?.selectNativeAudioTrack?.(trk.index);
+                            setOpenMenu(null);
+                            showToast({ variant: 'info', message: `Hardware-Audio: ${trk.label}` });
+                          }}
+                        >
+                          <span>{trk.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           </div>
@@ -1207,10 +1441,15 @@ export const VideoPlayer: React.FC = () => {
             max={isLive ? 100 : duration || 100}
             value={isLive ? 94 : currentTime}
             onChange={(e) => {
-              if (isLive || !videoRef.current) return;
+              if (isLive) return;
               const t = Number(e.target.value);
-              videoRef.current.currentTime = t;
-              setCurrentTime(t);
+              if (useAndroidHwPlayer) {
+                window.emsnyAndroid?.seekNative?.(Math.round(t * 1000));
+                setCurrentTime(t);
+              } else if (videoRef.current) {
+                videoRef.current.currentTime = t;
+                setCurrentTime(t);
+              }
             }}
           />
 
