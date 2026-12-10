@@ -53,8 +53,9 @@ type SettingsPage =
   | 'help'
   | 'changelog';
 
-const REFRESH_STEPS: Array<{ value: 'manual' | '6h' | '12h' | '24h'; label: string }> = [
+const REFRESH_STEPS: Array<{ value: 'manual' | '1h' | '6h' | '12h' | '24h'; label: string }> = [
   { value: 'manual', label: 'Manuell' },
+  { value: '1h', label: 'Alle 1 Std.' },
   { value: '6h', label: 'Alle 6 Std.' },
   { value: '12h', label: 'Alle 12 Std.' },
   { value: '24h', label: 'Täglich' },
@@ -87,12 +88,14 @@ export const SettingsModal: React.FC = () => {
     settings,
     updateSettings,
     addManualEpgSource,
+    refreshAllPlaylists,
     refreshAllEpg,
     clearEpgCache,
     clearTempCache,
     exportBackup,
     importBackup,
     showToast,
+    isSyncing,
     debugLogs,
   } = useApp();
 
@@ -428,7 +431,7 @@ export const SettingsModal: React.FC = () => {
           {page === 'general' && (
             <>
               <div>
-                <div className="settings-group-label">Playlists aktualisieren</div>
+                <div className="settings-group-label">Automatische Synchronisation</div>
                 <div className="stepper-bar">
                   <button
                     className="stepper-btn"
@@ -450,6 +453,18 @@ export const SettingsModal: React.FC = () => {
                     <Plus size={15} />
                   </button>
                 </div>
+                <div className="settings-hint">
+                  Playlists werden lokal gespeichert und im gewählten Intervall automatisch im Hintergrund aktualisiert.
+                </div>
+                <button
+                  className="modal-primary-btn"
+                  style={{ marginTop: 8, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 7 }}
+                  disabled={isSyncing}
+                  onClick={() => void refreshAllPlaylists()}
+                >
+                  <RefreshCw size={14} className={isSyncing ? 'spin' : ''} />
+                  <span>{isSyncing ? 'Synchronisiere…' : 'Alle Playlists jetzt synchronisieren'}</span>
+                </button>
               </div>
 
               <div>

@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ActivePlayback,
   ActiveRoute,
@@ -12,6 +12,7 @@ import type {
   Playlist,
   PlaylistType,
   RecordingItem,
+  RefreshInterval,
   SeriesItem,
   ToastNotice,
   WatchProgress,
@@ -36,6 +37,13 @@ import {
   parseBackupJson,
   savePersistedState,
 } from '../services/storage';
+import {
+  clearAllPlaylistCaches,
+  deletePlaylistCache,
+  getRefreshIntervalMs,
+  loadAllPlaylistCaches,
+  savePlaylistCache,
+} from '../services/playlistCache';
 import {
   fetchEpgFromUrl,
   fetchXtreamSeriesDetails,
@@ -68,6 +76,7 @@ export interface AddPlaylistInput {
   password?: string;
   epgUrl?: string;
   apiToken?: string;
+  autoSyncInterval?: RefreshInterval;
   skipSync?: boolean;
 }
 
@@ -123,6 +132,7 @@ interface AppContextValue {
   addPlaylist: (input: AddPlaylistInput) => Promise<void>;
   updatePlaylist: (playlistId: string, input: Partial<AddPlaylistInput>, resync?: boolean) => Promise<void>;
   refreshPlaylist: (playlistId: string) => Promise<void>;
+  refreshAllPlaylists: () => Promise<void>;
   deletePlaylist: (playlistId: string) => void;
   addManualEpgSource: (name: string, url: string) => Promise<void>;
   refreshAllEpg: () => Promise<void>;
@@ -565,10 +575,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setRecordings((prev) => prev.filter((r) => r.id !== id));
   }, []);
 
+  const isSyncingRef = useRef(false);
+  const playlistsRef = useRef(playlists);
+  playlistsRef.current = playlists;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
   const syncPlaylistContent = useCallback(
-    async (playlist: Playlist, rawM3uText?: string) => {
+    async (playlist: Playlist, rawM3uText?: string, opts?: { silent?: boolean }) => {
+      const silent = Boolean(opts?.silent);
+      isSyncingRef.current = true;
       setIsSyncing(true);
-      addLog(`Synchronisiere Playlist „${playlist.name}“ (${playlist.type})...`);
+      addLog(
+        `${silent ? 'Auto-Sync' : 'Synchronisiere'} Playlist „${playlist.name}“ (${playlist.type})...`
+      );
       try {
         let parsed: { channels: LiveChannel[]; movies: MovieItem[]; series: SeriesItem[] };
 
@@ -585,6 +605,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           parsed = { channels: [], movies: [], series: [] };
         }
 
+        const nowTs = Date.now();
+        const counts = {
+          channels: parsed.channels.length,
+          movies: parsed.movies.length,
+          series: parsed.series.length,
+        };
+
         setChannels((prev) => [
           ...prev.filter((c) => c.playlistId !== playlist.id),
           ...parsed.channels,
@@ -599,16 +626,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ]);
 
         setPlaylists((prev) =>
-          prev.map((p) => (p.id === playlist.id ? { ...p, lastUpdated: Date.now() } : p))
+          prev.map((p) =>
+            p.id === playlist.id
+              ? { ...p, lastUpdated: nowTs, cachedCounts: counts }
+              : p
+          )
         );
 
+        // Save full playlist snapshot locally in IndexedDB so startup is instant & offline-ready
+        let loadedEpgPrograms: EpgProgram[] = [];
+        if (!playlist.isDemo) {
+          await savePlaylistCache({
+            playlistId: playlist.id,
+            savedAt: nowTs,
+            channels: parsed.channels,
+            movies: parsed.movies,
+            series: parsed.series,
+          });
+        }
+
         const total = parsed.channels.length + parsed.movies.length + parsed.series.length;
-        addLog(`Playlist „${playlist.name}“ geladen: ${parsed.channels.length} Sender, ${parsed.movies.length} Filme, ${parsed.series.length} Serien`);
-        showToast({
-          variant: 'success',
-          message: `Playlist „${playlist.name}“ aktualisiert`,
-          subMessage: `${total} Einträge bereit (${parsed.channels.length} Live, ${parsed.movies.length} Filme, ${parsed.series.length} Serien)`,
-        });
+        addLog(
+          `Playlist „${playlist.name}“ lokal gespeichert: ${parsed.channels.length} Sender, ${parsed.movies.length} Filme, ${parsed.series.length} Serien`
+        );
+        if (!silent) {
+          showToast({
+            variant: 'success',
+            message: `Playlist „${playlist.name}“ lokal gespeichert`,
+            subMessage: `${total} Einträge bereit (${parsed.channels.length} Live, ${parsed.movies.length} Filme, ${parsed.series.length} Serien)`,
+          });
+        }
 
         // Register EPG source if available
         const epgUrl = playlist.epgUrl || getXtreamEpgUrl(playlist);
@@ -627,6 +674,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ]);
           try {
             const programs = await fetchEpgFromUrl(epgUrl, settings.userAgent);
+            loadedEpgPrograms = programs;
             setEpgPrograms((prev) => [...prev, ...programs]);
             setEpgSources((prev) =>
               prev.map((s) =>
@@ -635,6 +683,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   : s
               )
             );
+            // Update IndexedDB snapshot with EPG programs as well
+            await savePlaylistCache({
+              playlistId: playlist.id,
+              savedAt: nowTs,
+              channels: parsed.channels,
+              movies: parsed.movies,
+              series: parsed.series,
+              epgPrograms: loadedEpgPrograms,
+            });
           } catch (epgErr) {
             const errMsg = epgErr instanceof Error ? epgErr.message : 'Download fehlgeschlagen';
             setEpgSources((prev) =>
@@ -642,27 +699,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 s.id === srcId ? { ...s, status: 'error', errorMessage: errMsg } : s
               )
             );
-            showToast({
-              variant: 'warning',
-              message: `EPG-Synchronisation fehlgeschlagen für: ${playlist.name}`,
-              subMessage: 'Möchten Sie es erneut versuchen?',
-              actionLabel: 'Ja',
-              onAction: () => {
-                void refreshAllEpg();
-              },
-            });
+            if (!silent) {
+              showToast({
+                variant: 'warning',
+                message: `EPG-Synchronisation fehlgeschlagen für: ${playlist.name}`,
+                subMessage: 'Möchten Sie es erneut versuchen?',
+                actionLabel: 'Ja',
+                onAction: () => {
+                  void refreshAllEpg();
+                },
+              });
+            }
           }
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Verbindung fehlgeschlagen';
         addLog(`Fehler beim Laden von „${playlist.name}“: ${msg}`);
-        showToast({
-          variant: 'error',
-          message: `Playlist-Fehler (${playlist.name})`,
-          subMessage: msg,
-        });
+        if (!silent) {
+          showToast({
+            variant: 'error',
+            message: `Playlist-Fehler (${playlist.name})`,
+            subMessage: msg,
+          });
+        }
         throw err;
       } finally {
+        isSyncingRef.current = false;
         setIsSyncing(false);
       }
     },
@@ -683,6 +745,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         password: input.password || undefined,
         epgUrl: input.epgUrl?.trim() || undefined,
         apiToken: input.apiToken?.trim() || undefined,
+        autoSyncInterval: input.autoSyncInterval,
         lastUpdated: Date.now(),
       };
       setPlaylists((prev) => [...prev, newPlaylist]);
@@ -733,6 +796,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         password: input.password !== undefined ? input.password || undefined : existing.password,
         epgUrl: input.epgUrl !== undefined ? input.epgUrl.trim() || undefined : existing.epgUrl,
         apiToken: input.apiToken !== undefined ? input.apiToken.trim() || undefined : existing.apiToken,
+        autoSyncInterval:
+          'autoSyncInterval' in input ? input.autoSyncInterval : existing.autoSyncInterval,
         isDemo: connectionChanged ? false : existing.isDemo,
         lastUpdated: Date.now(),
       };
@@ -760,6 +825,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [playlists, syncPlaylistContent]
   );
 
+  const refreshAllPlaylists = useCallback(async () => {
+    const remotePlaylists = playlistsRef.current.filter(
+      (p) => !p.isDemo && (p.url || p.serverUrl)
+    );
+    if (remotePlaylists.length === 0) {
+      showToast({ variant: 'info', message: 'Keine externen Playlists zum Synchronisieren vorhanden.' });
+      return;
+    }
+    let okCount = 0;
+    for (const pl of remotePlaylists) {
+      try {
+        await syncPlaylistContent(pl, undefined, { silent: true });
+        okCount++;
+      } catch {
+        // already logged
+      }
+    }
+    showToast({
+      variant: okCount > 0 ? 'success' : 'error',
+      message: `${okCount} von ${remotePlaylists.length} Playlists synchronisiert & lokal gespeichert`,
+    });
+  }, [syncPlaylistContent, showToast]);
+
   const deletePlaylist = useCallback(
     (playlistId: string) => {
       setPlaylists((prev) => prev.filter((p) => p.id !== playlistId));
@@ -767,33 +855,119 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setMovies((prev) => prev.filter((m) => m.playlistId !== playlistId));
       setSeries((prev) => prev.filter((s) => s.playlistId !== playlistId));
       setEpgSources((prev) => prev.filter((e) => e.playlistId !== playlistId));
+      void deletePlaylistCache(playlistId);
       setRoute({ view: 'start' });
-      showToast({ variant: 'info', message: 'Wiedergabeliste entfernt' });
+      showToast({ variant: 'info', message: 'Wiedergabeliste und lokaler Speicher entfernt' });
     },
     [showToast]
   );
 
-  // Auto-load saved non-demo playlists on app startup so they never appear empty after restart
+  // 1. Instant Startup: Hydrate locally saved playlists from IndexedDB (< 100ms),
+  //    then only sync remote playlists that have no cache yet or whose sync interval elapsed!
   useEffect(() => {
-    const customPlaylists = playlists.filter((p) => !p.isDemo && (p.url || p.serverUrl));
-    if (customPlaylists.length === 0) return;
     let cancelled = false;
     (async () => {
+      const snapshots = await loadAllPlaylistCaches();
+      if (cancelled) return;
+
+      const snapshotMap = new Map(snapshots.map((s) => [s.playlistId, s]));
+      const activeIds = new Set(playlistsRef.current.map((p) => p.id));
+      const validSnapshots = snapshots.filter((s) => activeIds.has(s.playlistId));
+
+      if (validSnapshots.length > 0) {
+        setChannels((prev) => {
+          const cachedIds = new Set(validSnapshots.map((s) => s.playlistId));
+          const merged = [...prev.filter((c) => !cachedIds.has(c.playlistId))];
+          for (const snap of validSnapshots) merged.push(...snap.channels);
+          return merged;
+        });
+        setMovies((prev) => {
+          const cachedIds = new Set(validSnapshots.map((s) => s.playlistId));
+          const merged = [...prev.filter((m) => !cachedIds.has(m.playlistId))];
+          for (const snap of validSnapshots) merged.push(...snap.movies);
+          return merged;
+        });
+        setSeries((prev) => {
+          const cachedIds = new Set(validSnapshots.map((s) => s.playlistId));
+          const merged = [...prev.filter((s) => !cachedIds.has(s.playlistId))];
+          for (const snap of validSnapshots) merged.push(...snap.series);
+          return merged;
+        });
+        const cachedEpg = validSnapshots.flatMap((s) => s.epgPrograms || []);
+        if (cachedEpg.length > 0) {
+          setEpgPrograms((prev) => [...prev, ...cachedEpg]);
+        }
+        addLog(`${validSnapshots.length} Playlist(s) sofort aus lokalem Speicher geladen`);
+      }
+
+      // Check which remote playlists need initial download or periodic refresh
+      const now = Date.now();
+      const customPlaylists = playlistsRef.current.filter(
+        (p) => !p.isDemo && (p.url || p.serverUrl)
+      );
       for (const pl of customPlaylists) {
         if (cancelled) break;
-        try {
-          await syncPlaylistContent(pl);
-        } catch {
-          // Error already logged & surfaced via toast
+        const snap = snapshotMap.get(pl.id);
+        const effectiveInterval = pl.autoSyncInterval || settingsRef.current.refreshInterval;
+        const intervalMs = getRefreshIntervalMs(effectiveInterval);
+        const needsInitialSync = !snap;
+        const isDueForSync =
+          Boolean(snap) && intervalMs !== null && now - snap!.savedAt >= intervalMs;
+
+        if (needsInitialSync || isDueForSync) {
+          try {
+            await syncPlaylistContent(pl, undefined, { silent: Boolean(snap) });
+          } catch {
+            // Keep locally cached data intact if server is temporarily unreachable
+          }
         }
       }
     })();
     return () => {
       cancelled = true;
     };
-    // Run once on initial mount for persisted playlists
+    // Run once on initial mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // 2. Periodic Background Auto-Sync Scheduler (checks every 5 min + on app resume)
+  useEffect(() => {
+    const checkDuePlaylists = async () => {
+      if (isSyncingRef.current) return;
+      const now = Date.now();
+      const due = playlistsRef.current.filter((pl) => {
+        if (pl.isDemo || (!pl.url && !pl.serverUrl)) return false;
+        const effectiveInterval = pl.autoSyncInterval || settingsRef.current.refreshInterval;
+        const intervalMs = getRefreshIntervalMs(effectiveInterval);
+        if (intervalMs === null) return false;
+        return now - (pl.lastUpdated || 0) >= intervalMs;
+      });
+      for (const pl of due) {
+        if (isSyncingRef.current) break;
+        try {
+          await syncPlaylistContent(pl, undefined, { silent: true });
+        } catch {
+          // Logged silently; local copy remains usable
+        }
+      }
+    };
+
+    const timer = window.setInterval(() => {
+      void checkDuePlaylists();
+    }, 5 * 60 * 1000);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void checkDuePlaylists();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [syncPlaylistContent]);
 
   const refreshAllEpg = useCallback(async () => {
     setIsSyncing(true);
@@ -905,7 +1079,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [showToast]);
 
   const clearTempCache = useCallback(() => {
-    showToast({ variant: 'info', message: 'Temporäre Dateien wurden bereinigt' });
+    void clearAllPlaylistCaches();
+    showToast({ variant: 'info', message: 'Lokaler Playlist-Cache & temporäre Dateien wurden bereinigt' });
   }, [showToast]);
 
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
@@ -992,6 +1167,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addPlaylist,
     updatePlaylist,
     refreshPlaylist,
+    refreshAllPlaylists,
     deletePlaylist,
     addManualEpgSource,
     refreshAllEpg,

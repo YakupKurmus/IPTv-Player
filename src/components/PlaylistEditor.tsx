@@ -10,8 +10,9 @@ import {
   Trash2,
   Type,
 } from 'lucide-react';
-import type { Playlist, PlaylistType } from '../types/iptv';
+import type { Playlist, PlaylistType, RefreshInterval } from '../types/iptv';
 import { useApp } from '../context/AppContext';
+import { formatSyncTimestamp } from '../services/playlistCache';
 import { PlaylistBadgeIcon } from './MediaCards';
 
 const PLAYLIST_COLORS = [
@@ -23,6 +24,15 @@ const PLAYLIST_COLORS = [
   '#22c55e',
   '#f97316',
   '#64748b',
+];
+
+const SYNC_OPTIONS: Array<{ value: '' | RefreshInterval; label: string }> = [
+  { value: '', label: 'Standard (Einstellungen)' },
+  { value: '1h', label: 'Alle 1 Std.' },
+  { value: '6h', label: 'Alle 6 Std.' },
+  { value: '12h', label: 'Alle 12 Std.' },
+  { value: '24h', label: 'Täglich (24 Std.)' },
+  { value: 'manual', label: 'Nur manuell' },
 ];
 
 interface PlaylistEditorProps {
@@ -60,6 +70,9 @@ export const PlaylistEditor: React.FC<PlaylistEditorProps> = ({
   const [password, setPassword] = useState(playlist?.password || '');
   const [epgUrl, setEpgUrl] = useState(playlist?.epgUrl || '');
   const [apiToken, setApiToken] = useState(playlist?.apiToken || '');
+  const [autoSyncInterval, setAutoSyncInterval] = useState<'' | RefreshInterval>(
+    playlist?.autoSyncInterval || ''
+  );
   const [rawM3uText, setRawM3uText] = useState('');
   const [fileName, setFileName] = useState('');
   const [showSecret, setShowSecret] = useState(false);
@@ -113,6 +126,7 @@ export const PlaylistEditor: React.FC<PlaylistEditorProps> = ({
     password: plType === 'xtream' ? password : undefined,
     epgUrl: epgUrl.trim() || undefined,
     apiToken: plType !== 'm3u8' && plType !== 'xtream' ? apiToken.trim() : undefined,
+    autoSyncInterval: autoSyncInterval || undefined,
     skipSync,
   });
 
@@ -154,6 +168,9 @@ export const PlaylistEditor: React.FC<PlaylistEditorProps> = ({
                 <div>{name.trim() || playlist.name}</div>
                 <div className="settings-row-sub">
                   {chCount} Sender • {movCount} Filme • {serCount} Serien
+                </div>
+                <div className="settings-row-sub">
+                  Lokal gespeichert • Sync: {formatSyncTimestamp(playlist.lastUpdated)}
                 </div>
               </div>
             </div>
@@ -444,6 +461,25 @@ export const PlaylistEditor: React.FC<PlaylistEditorProps> = ({
           </div>
         </div>
       )}
+
+      {/* Periodic Auto-Sync & Local Storage Info */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div className="settings-group-label">Regelmäßige Synchronisation</div>
+        <select
+          className="modal-input"
+          value={autoSyncInterval}
+          onChange={(e) => setAutoSyncInterval(e.target.value as '' | RefreshInterval)}
+        >
+          {SYNC_OPTIONS.map((opt) => (
+            <option key={opt.value || 'default'} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+        <div className="settings-hint" style={{ marginTop: 0 }}>
+          Alle Sender, Filme &amp; Serien werden lokal auf dem Gerät gespeichert (sofortiger Start ohne Wartezeit) und automatisch im gewählten Intervall im Hintergrund aktualisiert.
+        </div>
+      </div>
 
       {/* Inline error box */}
       {errorMsg && (

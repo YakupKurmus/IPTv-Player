@@ -1,4 +1,5 @@
 export type PlaylistType = 'm3u8' | 'xtream' | 'plex' | 'jellyfin' | 'emby';
+export type RefreshInterval = 'manual' | '1h' | '6h' | '12h' | '24h';
 
 export interface Playlist {
   id: string;
@@ -11,6 +12,12 @@ export interface Playlist {
   password?: string;
   epgUrl?: string;
   apiToken?: string;
+  autoSyncInterval?: RefreshInterval;
+  cachedCounts?: {
+    channels: number;
+    movies: number;
+    series: number;
+  };
   lastUpdated: number;
   isDemo?: boolean;
 }
@@ -182,7 +189,7 @@ export type PlayerEngine = 'hlsjs' | 'native';
 
 export interface AppSettings {
   // Allgemeine Einstellungen
-  refreshInterval: 'manual' | '6h' | '12h' | '24h';
+  refreshInterval: RefreshInterval;
   userAgent: string;
   customProxyUrl: string;
   xtreamRemoteSettings: boolean;
