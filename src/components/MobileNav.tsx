@@ -3,14 +3,13 @@ import {
   CalendarRange,
   Check,
   ChevronDown,
-  CircleDot,
-  Download,
   Film,
   Heart,
   Home,
   Pencil,
   Plus,
   Radio,
+  Search,
   Settings,
   Tv,
   X,
@@ -51,17 +50,25 @@ export const MobileTopBar: React.FC = () => {
     }
   };
 
+  const handleMobileSearch = () => {
+    setRoute({ view: 'start' });
+    window.setTimeout(() => {
+      const input = document.getElementById('start-search-input') as HTMLInputElement | null;
+      input?.focus();
+    }, 80);
+  };
+
   return (
     <>
       <header className="mobile-top-bar" aria-label="Mobile Kopfleiste">
         <div className="mobile-top-left">
           <button
             className="brand-wordmark"
-            style={{ fontSize: 15.5 }}
+            style={{ fontSize: 16 }}
             onClick={() => setRoute({ view: 'start' })}
           >
-            <span className="brand-badge-dot" />
-            <span>Emsny-IpTv</span>
+            <span className="brand-tv-pill">tv</span>
+            <span>Emsny</span>
           </button>
 
           {activePlaylist && (
@@ -73,10 +80,10 @@ export const MobileTopBar: React.FC = () => {
               aria-expanded={plMenuOpen}
               aria-label="Playlist wechseln"
             >
-              <PlaylistBadgeIcon color={activePlaylist.color} size={16} />
+              <PlaylistBadgeIcon color={activePlaylist.color} size={18} />
               <span className="mobile-pl-name">{activePlaylist.name}</span>
               <ChevronDown
-                size={12}
+                size={13}
                 style={{
                   flexShrink: 0,
                   transform: plMenuOpen ? 'rotate(180deg)' : 'none',
@@ -89,56 +96,48 @@ export const MobileTopBar: React.FC = () => {
 
         <div className="mobile-top-actions">
           <button
-            className="icon-btn"
+            className="mobile-icon-touch"
+            onClick={handleMobileSearch}
+            aria-label="Suchen"
+            title="Suchen"
+          >
+            <Search size={19} />
+          </button>
+          <button
+            className="mobile-icon-touch"
             onClick={() => setRoute({ view: 'favorites', subTab: 'all' })}
             aria-label="Favoriten"
             title="Favoriten"
           >
-            <Heart size={18} />
+            <Heart size={19} />
           </button>
           <button
-            className="icon-btn"
-            onClick={() => setActiveModal({ type: 'downloads' })}
-            aria-label="Downloads"
-            title="Downloads"
-          >
-            <Download size={18} />
-          </button>
-          <button
-            className="icon-btn"
-            onClick={() => setRoute({ view: 'recordings' })}
-            aria-label="Aufnahmen"
-            title="Aufnahmen"
-          >
-            <CircleDot size={18} />
-          </button>
-          <button
-            className="icon-btn"
+            className="mobile-icon-touch"
             onClick={() => setActiveModal({ type: 'settings' })}
             aria-label="Einstellungen"
             title="Einstellungen"
           >
-            <Settings size={18} />
+            <Settings size={19} />
           </button>
         </div>
       </header>
 
-      {/* Unclipped fixed Playlist Switcher Sheet for iPhone */}
+      {/* Unclipped Bottom/Top Sheet Playlist Switcher for Touch */}
       {plMenuOpen && (
         <div
           id="mobile-playlist-sheet-backdrop"
           className="modal-backdrop"
-          style={{ alignItems: 'flex-start', paddingTop: 'calc(env(safe-area-inset-top, 0px) + 60px)' }}
           onClick={() => setPlMenuOpen(false)}
         >
           <div
             id="mobile-playlist-sheet"
             className="modal-sheet"
-            style={{ maxHeight: '72dvh' }}
+            style={{ maxHeight: '76dvh' }}
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-label="Wiedergabeliste auswählen"
           >
+            <div className="modal-sheet-grabber" />
             <div className="modal-header">
               <h2 className="modal-title">Wiedergabelisten</h2>
               <button
@@ -162,21 +161,23 @@ export const MobileTopBar: React.FC = () => {
                       key={pl.id}
                       className="settings-row"
                       style={{
-                        background: isCurrent ? 'rgba(255, 59, 31, 0.14)' : undefined,
-                        paddingRight: 8,
+                        background: isCurrent ? 'rgba(10, 132, 255, 0.16)' : undefined,
+                        paddingRight: 10,
+                        minHeight: 56,
                       }}
                     >
                       <button
                         type="button"
                         className="settings-row-left"
-                        style={{ textAlign: 'left', padding: '2px 0' }}
+                        style={{ textAlign: 'left', padding: '6px 0' }}
                         onClick={() => handleSelectPlaylist(pl.id)}
                       >
-                        <PlaylistBadgeIcon color={pl.color} size={26} />
+                        <PlaylistBadgeIcon color={pl.color} size={30} />
                         <div style={{ minWidth: 0, flex: 1 }}>
                           <div
                             style={{
                               fontWeight: 700,
+                              fontSize: 15,
                               overflow: 'hidden',
                               textOverflow: 'ellipsis',
                               whiteSpace: 'nowrap',
@@ -190,11 +191,11 @@ export const MobileTopBar: React.FC = () => {
                         </div>
                       </button>
 
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                        {isCurrent && <Check size={16} color="var(--accent-red)" />}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        {isCurrent && <Check size={18} color="var(--accent-blue)" />}
                         <button
                           type="button"
-                          className="icon-btn"
+                          className="mobile-icon-touch"
                           title="Playlist bearbeiten"
                           aria-label={`${pl.name} bearbeiten`}
                           onClick={() => {
@@ -206,7 +207,7 @@ export const MobileTopBar: React.FC = () => {
                             });
                           }}
                         >
-                          <Pencil size={14} />
+                          <Pencil size={15} />
                         </button>
                       </div>
                     </div>
@@ -217,13 +218,19 @@ export const MobileTopBar: React.FC = () => {
               <button
                 type="button"
                 className="modal-primary-btn accent"
-                style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+                style={{
+                  minHeight: 46,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                }}
                 onClick={() => {
                   setPlMenuOpen(false);
                   setActiveModal({ type: 'add-playlist' });
                 }}
               >
-                <Plus size={15} />
+                <Plus size={16} />
                 <span>Playlist hinzufügen</span>
               </button>
             </div>
@@ -245,7 +252,7 @@ export const MobileTabBar: React.FC = () => {
       : playlists[playlists.length - 1]?.id || playlists[0]?.id || '';
 
   return (
-    <nav className="mobile-tab-bar" aria-label="iPhone Navigation">
+    <nav className="mobile-tab-bar" aria-label="Mobile Navigation">
       <button
         id="mobile-tab-start"
         className={`mobile-tab-btn ${route.view === 'start' ? 'active' : ''}`}
@@ -300,7 +307,7 @@ export const MobileTabBar: React.FC = () => {
         onClick={() => setRoute({ view: 'epg' })}
       >
         <CalendarRange size={20} />
-        <span>TV-Guide</span>
+        <span>Guide</span>
       </button>
     </nav>
   );

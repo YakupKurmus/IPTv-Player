@@ -5,6 +5,7 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
@@ -26,7 +27,10 @@ import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 import java.util.ArrayList;
@@ -36,9 +40,12 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * Native Android / Android TV Hardware Audio & Video Player powered by AndroidX Media3 (ExoPlayer).
- * Uses hardware MediaCodec video decoders (H.264/HEVC/AV1/4K) and hardware AudioTrack output
- * (AAC/AC3/EAC3/Dolby/MP3) rendered on a zero-copy SurfaceView behind the transparent WebView HUD.
+ * Ground-up Ultra-Fast Native Hardware Audio & Video Player (AndroidX Media3 / ExoPlayer).
+ * Key latency eliminators:
+ * - Warm reusable ExoPlayer instance across channel zaps (keeps MediaCodec & AudioTrack pipelines hot!)
+ * - Ultra-fast 250ms first-frame LoadControl (bufferForPlaybackMs=250ms, rebuffer=600ms)
+ * - Chunkless HLS preparation (setAllowChunklessPreparation(true)) + low-latency LiveConfiguration
+ * - Fail-fast HTTP timeouts (7s connect / 10s read) with cross-protocol redirect support
  */
 @OptIn(markerClass = UnstableApi.class)
 public class NativeHardwarePlayer {
@@ -51,9 +58,13 @@ public class NativeHardwarePlayer {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private ExoPlayer player;
+    private boolean playerConfiguredForLive = true;
     private PlayerView playerView;
     private WebView attachedWebView;
     private boolean active = false;
+    private long playRequestedAtMs = 0L;
+    private long measuredStartupMs = -1L;
+
     private int videoWidth = 0;
     private int videoHeight = 0;
     private String videoCodecLabel = "";
@@ -67,7 +78,7 @@ public class NativeHardwarePlayer {
         public void run() {
             if (!active || player == null) return;
             emitStateEvent();
-            mainHandler.postDelayed(this, 600);
+            mainHandler.postDelayed(this, 500);
         }
     };
 
@@ -106,6 +117,106 @@ public class NativeHardwarePlayer {
         }
     }
 
+    private ExoPlayer ensureWarmExoPlayer(boolean isLive) {
+        if (player != null && playerConfiguredForLive == isLive) {
+            return player;
+        }
+        if (player != null) {
+            try {
+                player.stop();
+                player.clearMediaItems();
+                player.release();
+            } catch (Throwable ignored) {
+            }
+            player = null;
+        }
+
+        DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(activity)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+            .setEnableDecoderFallback(true);
+
+        DefaultTrackSelector trackSelector = new DefaultTrackSelector(activity);
+        trackSelector.setParameters(
+            trackSelector.buildUponParameters()
+                .setTunnelingEnabled(false)
+                .setExceedVideoConstraintsIfNecessary(true)
+                .setExceedAudioConstraintsIfNecessary(true)
+        );
+
+        // Ultra-fast startup LoadControl: render first frame after just 250ms of live media!
+        DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                isLive ? 1500 : 4000,   // minBufferMs
+                isLive ? 14000 : 35000, // maxBufferMs
+                isLive ? 250 : 400,     // bufferForPlaybackMs -> instant first frame!
+                isLive ? 600 : 1000     // bufferForPlaybackAfterRebufferMs
+            )
+            .setBackBuffer(isLive ? 2000 : 8000, false)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build();
+
+        AudioAttributes audioAttributes = new AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build();
+
+        ExoPlayer exo = new ExoPlayer.Builder(activity, renderersFactory)
+            .setTrackSelector(trackSelector)
+            .setLoadControl(loadControl)
+            .build();
+
+        exo.setAudioAttributes(audioAttributes, true);
+        exo.setHandleAudioBecomingNoisy(true);
+
+        exo.addListener(new Player.Listener() {
+            @Override
+            public void onPlaybackStateChanged(int playbackState) {
+                if (playbackState == Player.STATE_READY && measuredStartupMs < 0 && playRequestedAtMs > 0) {
+                    measuredStartupMs = Math.max(0L, SystemClock.elapsedRealtime() - playRequestedAtMs);
+                }
+                emitStateEvent();
+            }
+
+            @Override
+            public void onRenderedFirstFrame() {
+                if (measuredStartupMs < 0 && playRequestedAtMs > 0) {
+                    measuredStartupMs = Math.max(0L, SystemClock.elapsedRealtime() - playRequestedAtMs);
+                }
+                emitStateEvent();
+            }
+
+            @Override
+            public void onIsPlayingChanged(boolean isPlaying) {
+                emitStateEvent();
+            }
+
+            @Override
+            public void onVideoSizeChanged(@NonNull VideoSize videoSize) {
+                videoWidth = videoSize.width;
+                videoHeight = videoSize.height;
+                emitStateEvent();
+            }
+
+            @Override
+            public void onTracksChanged(@NonNull Tracks tracks) {
+                updateTrackMetadata(tracks);
+                emitStateEvent();
+            }
+
+            @Override
+            public void onPlayerError(@NonNull PlaybackException error) {
+                emitErrorEvent(error.getErrorCodeName() + ": " + (error.getMessage() != null ? error.getMessage() : "Stream-Fehler"));
+            }
+        });
+
+        player = exo;
+        playerConfiguredForLive = isLive;
+        if (playerView != null) {
+            playerView.setPlayer(exo);
+        }
+        return exo;
+    }
+
     public void play(
         WebView webView,
         String url,
@@ -117,7 +228,11 @@ public class NativeHardwarePlayer {
         mainHandler.post(() -> {
             try {
                 ensureAttached(webView);
-                stopInternal(false);
+                ExoPlayer exo = ensureWarmExoPlayer(isLive);
+
+                // Stop previous stream immediately to free IPTV single-connection slot
+                exo.stop();
+                exo.clearMediaItems();
 
                 String effectiveUa = (userAgent != null && !userAgent.trim().isEmpty())
                     ? userAgent.trim()
@@ -126,71 +241,39 @@ public class NativeHardwarePlayer {
                 DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
                     .setUserAgent(effectiveUa)
                     .setAllowCrossProtocolRedirects(true)
-                    .setConnectTimeoutMs(15000)
-                    .setReadTimeoutMs(25000);
+                    .setKeepPostFor302Redirects(true)
+                    .setConnectTimeoutMs(7000)
+                    .setReadTimeoutMs(10000);
 
-                DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(activity)
-                    .setDataSourceFactory(httpFactory);
+                MediaItem.Builder itemBuilder = new MediaItem.Builder().setUri(Uri.parse(url));
+                if (isLive) {
+                    itemBuilder.setLiveConfiguration(
+                        new MediaItem.LiveConfiguration.Builder()
+                            .setTargetOffsetMs(1400)
+                            .setMinOffsetMs(400)
+                            .setMaxOffsetMs(4000)
+                            .setMinPlaybackSpeed(0.97f)
+                            .setMaxPlaybackSpeed(1.04f)
+                            .build()
+                    );
+                }
+                MediaItem mediaItem = itemBuilder.build();
 
-                DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(activity)
-                    .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
-                    .setEnableDecoderFallback(true);
+                String lowerUrl = url != null ? url.toLowerCase(Locale.US) : "";
+                MediaSource mediaSource;
+                if (lowerUrl.contains(".m3u8")) {
+                    mediaSource = new HlsMediaSource.Factory(httpFactory)
+                        .setAllowChunklessPreparation(true)
+                        .createMediaSource(mediaItem);
+                } else {
+                    mediaSource = new DefaultMediaSourceFactory(activity)
+                        .setDataSourceFactory(httpFactory)
+                        .createMediaSource(mediaItem);
+                }
 
-                DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(
-                        isLive ? 2000 : 4000,   // minBufferMs
-                        isLive ? 20000 : 45000, // maxBufferMs
-                        isLive ? 900 : 1200,    // bufferForPlaybackMs (fast zapping!)
-                        isLive ? 1800 : 2500    // bufferForPlaybackAfterRebufferMs
-                    )
-                    .setPrioritizeTimeOverSizeThresholds(true)
-                    .build();
-
-                AudioAttributes audioAttributes = new AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                    .build();
-
-                ExoPlayer exo = new ExoPlayer.Builder(activity, renderersFactory)
-                    .setMediaSourceFactory(mediaSourceFactory)
-                    .setLoadControl(loadControl)
-                    .build();
-
-                exo.setAudioAttributes(audioAttributes, true);
-                exo.setHandleAudioBecomingNoisy(true);
-
-                exo.addListener(new Player.Listener() {
-                    @Override
-                    public void onPlaybackStateChanged(int playbackState) {
-                        emitStateEvent();
-                    }
-
-                    @Override
-                    public void onIsPlayingChanged(boolean isPlaying) {
-                        emitStateEvent();
-                    }
-
-                    @Override
-                    public void onVideoSizeChanged(@NonNull VideoSize videoSize) {
-                        videoWidth = videoSize.width;
-                        videoHeight = videoSize.height;
-                        emitStateEvent();
-                    }
-
-                    @Override
-                    public void onTracksChanged(@NonNull Tracks tracks) {
-                        updateTrackMetadata(tracks);
-                        emitStateEvent();
-                    }
-
-                    @Override
-                    public void onPlayerError(@NonNull PlaybackException error) {
-                        emitErrorEvent(error.getErrorCodeName() + ": " + (error.getMessage() != null ? error.getMessage() : "Stream-Fehler"));
-                    }
-                });
-
-                player = exo;
                 active = true;
+                playRequestedAtMs = SystemClock.elapsedRealtime();
+                measuredStartupMs = -1L;
                 videoWidth = 0;
                 videoHeight = 0;
                 videoCodecLabel = "";
@@ -199,7 +282,9 @@ public class NativeHardwarePlayer {
                 audioTrackIndices.clear();
 
                 if (playerView != null) {
-                    playerView.setPlayer(exo);
+                    if (playerView.getPlayer() != exo) {
+                        playerView.setPlayer(exo);
+                    }
                     playerView.setResizeMode(
                         fillMode
                             ? AspectRatioFrameLayout.RESIZE_MODE_ZOOM
@@ -213,11 +298,7 @@ public class NativeHardwarePlayer {
                     attachedWebView.bringToFront();
                 }
 
-                MediaItem mediaItem = new MediaItem.Builder()
-                    .setUri(Uri.parse(url))
-                    .build();
-
-                exo.setMediaItem(mediaItem);
+                exo.setMediaSource(mediaSource);
                 exo.prepare();
                 if (!isLive && startAtMs > 5000) {
                     exo.seekTo(startAtMs);
@@ -225,7 +306,7 @@ public class NativeHardwarePlayer {
                 exo.setPlayWhenReady(true);
 
                 mainHandler.removeCallbacks(progressTicker);
-                mainHandler.postDelayed(progressTicker, 400);
+                mainHandler.postDelayed(progressTicker, 300);
                 emitStateEvent();
             } catch (Throwable t) {
                 emitErrorEvent("Hardware-Player Fehler: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
@@ -292,34 +373,44 @@ public class NativeHardwarePlayer {
     }
 
     public void stop() {
-        mainHandler.post(() -> stopInternal(true));
-    }
-
-    private void stopInternal(boolean hideSurface) {
-        active = false;
-        mainHandler.removeCallbacks(progressTicker);
-        if (player != null) {
-            try {
-                player.stop();
-                player.clearMediaItems();
-                player.release();
-            } catch (Throwable ignored) {
+        mainHandler.post(() -> {
+            active = false;
+            mainHandler.removeCallbacks(progressTicker);
+            if (player != null) {
+                try {
+                    player.setPlayWhenReady(false);
+                    player.stop();
+                    player.clearMediaItems();
+                } catch (Throwable ignored) {
+                }
             }
-            player = null;
-        }
-        if (playerView != null) {
-            playerView.setPlayer(null);
-            if (hideSurface) {
+            if (playerView != null) {
                 playerView.setVisibility(View.GONE);
             }
-        }
-        if (hideSurface && attachedWebView != null) {
-            attachedWebView.setBackgroundColor(Color.parseColor("#121214"));
-        }
+            if (attachedWebView != null) {
+                attachedWebView.setBackgroundColor(Color.parseColor("#1e1f22"));
+            }
+        });
     }
 
     public void release() {
-        stop();
+        mainHandler.post(() -> {
+            active = false;
+            mainHandler.removeCallbacks(progressTicker);
+            if (player != null) {
+                try {
+                    player.stop();
+                    player.clearMediaItems();
+                    player.release();
+                } catch (Throwable ignored) {
+                }
+                player = null;
+            }
+            if (playerView != null) {
+                playerView.setPlayer(null);
+                playerView.setVisibility(View.GONE);
+            }
+        });
     }
 
     private void updateTrackMetadata(Tracks tracks) {
@@ -376,6 +467,8 @@ public class NativeHardwarePlayer {
             boolean isBuffering = state == Player.STATE_BUFFERING || state == Player.STATE_IDLE;
             boolean isPlaying = player.isPlaying();
             long posMs = Math.max(0L, player.getCurrentPosition());
+            long bufferedMs = Math.max(posMs, player.getBufferedPosition());
+            double bufferAheadSec = Math.max(0.0, (bufferedMs - posMs) / 1000.0);
             long durMs = player.getDuration();
             double durSec = (durMs == C.TIME_UNSET || durMs < 0) ? 0.0 : (durMs / 1000.0);
 
@@ -396,6 +489,8 @@ public class NativeHardwarePlayer {
             obj.put("isPlaying", isPlaying);
             obj.put("currentTime", posMs / 1000.0);
             obj.put("duration", durSec);
+            obj.put("bufferAheadSec", bufferAheadSec);
+            obj.put("startupMs", measuredStartupMs);
             obj.put("width", videoWidth);
             obj.put("height", videoHeight);
             obj.put("videoCodec", videoCodecLabel);

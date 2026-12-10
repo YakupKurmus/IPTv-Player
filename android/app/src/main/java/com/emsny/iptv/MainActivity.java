@@ -399,30 +399,43 @@ public class MainActivity extends BridgeActivity {
         try {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
                 String mappedKey = null;
-                switch (event.getKeyCode()) {
-                    case KeyEvent.KEYCODE_CHANNEL_UP:
-                        mappedKey = "ChannelUp";
-                        break;
-                    case KeyEvent.KEYCODE_CHANNEL_DOWN:
-                        mappedKey = "ChannelDown";
-                        break;
-                    case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
-                        mappedKey = "MediaPlayPause";
-                        break;
-                    case KeyEvent.KEYCODE_MEDIA_PLAY:
-                        mappedKey = "MediaPlay";
-                        break;
-                    case KeyEvent.KEYCODE_MEDIA_PAUSE:
-                        mappedKey = "MediaPause";
-                        break;
-                    case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
-                        mappedKey = "MediaFastForward";
-                        break;
-                    case KeyEvent.KEYCODE_MEDIA_REWIND:
-                        mappedKey = "MediaRewind";
-                        break;
-                    default:
-                        break;
+                int kc = event.getKeyCode();
+                if (kc >= KeyEvent.KEYCODE_0 && kc <= KeyEvent.KEYCODE_9) {
+                    mappedKey = "Digit" + (kc - KeyEvent.KEYCODE_0);
+                } else {
+                    switch (kc) {
+                        case KeyEvent.KEYCODE_CHANNEL_UP:
+                            mappedKey = "ChannelUp";
+                            break;
+                        case KeyEvent.KEYCODE_CHANNEL_DOWN:
+                            mappedKey = "ChannelDown";
+                            break;
+                        case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                            mappedKey = "MediaPlayPause";
+                            break;
+                        case KeyEvent.KEYCODE_MEDIA_PLAY:
+                            mappedKey = "MediaPlay";
+                            break;
+                        case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                            mappedKey = "MediaPause";
+                            break;
+                        case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                            mappedKey = "MediaFastForward";
+                            break;
+                        case KeyEvent.KEYCODE_MEDIA_REWIND:
+                            mappedKey = "MediaRewind";
+                            break;
+                        case KeyEvent.KEYCODE_MENU:
+                        case KeyEvent.KEYCODE_INFO:
+                            mappedKey = "RemoteMenu";
+                            break;
+                        case KeyEvent.KEYCODE_GUIDE:
+                        case KeyEvent.KEYCODE_TV:
+                            mappedKey = "RemoteGuide";
+                            break;
+                        default:
+                            break;
+                    }
                 }
                 if (mappedKey != null) {
                     WebView webView = getActiveWebView();

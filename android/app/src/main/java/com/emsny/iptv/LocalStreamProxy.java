@@ -22,6 +22,7 @@ import java.security.cert.X509Certificate;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
@@ -42,7 +43,18 @@ import javax.net.ssl.X509TrustManager;
 public class LocalStreamProxy {
     private static final String DEFAULT_UA = "VLC/3.0.18 LibVLC/3.0.18";
     private static final Pattern URI_ATTR_PATTERN = Pattern.compile("URI=\"([^\"]+)\"");
+    private static final long REDIRECT_CACHE_TTL_MS = 90_000L;
 
+    private static final class CachedRedirect {
+        final String target;
+        final long expiresAt;
+        CachedRedirect(String target, long expiresAt) {
+            this.target = target;
+            this.expiresAt = expiresAt;
+        }
+    }
+
+    private final ConcurrentHashMap<String, CachedRedirect> redirectCache = new ConcurrentHashMap<>();
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private ServerSocket serverSocket;
     private volatile boolean running = false;
@@ -165,11 +177,13 @@ public class LocalStreamProxy {
             }
 
             String rangeHeader = reqHeaders.get("range");
-            UpstreamResult res = openWithRedirects(targetUrl.trim(), ua, rangeHeader, 0);
+            String initialUrl = resolveCachedRedirect(targetUrl.trim());
+            UpstreamResult res = openWithRedirects(initialUrl, targetUrl.trim(), ua, rangeHeader, 0);
             upstream = res.conn;
 
             int status = upstream.getResponseCode();
             if ((status < 200 || status >= 300) && status != 206) {
+                redirectCache.remove(targetUrl.trim());
                 byte[] err = ("Upstream HTTP " + status).getBytes(StandardCharsets.UTF_8);
                 sendSimpleResponse(out, status, "Upstream Error", "text/plain", err);
                 return;
@@ -209,6 +223,7 @@ public class LocalStreamProxy {
             headers.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n");
             headers.append("Content-Type: ").append(contentType).append("\r\n");
             headers.append("Cache-Control: no-store\r\n");
+            headers.append("X-Accel-Buffering: no\r\n");
 
             long contentLength = upstream.getContentLengthLong();
             if (contentLength >= 0) {
@@ -232,7 +247,7 @@ public class LocalStreamProxy {
             }
 
             try (InputStream upIn = upstream.getInputStream()) {
-                byte[] buffer = new byte[32768];
+                byte[] buffer = new byte[65536];
                 int n;
                 while ((n = upIn.read(buffer)) != -1) {
                     out.write(buffer, 0, n);
@@ -251,6 +266,24 @@ public class LocalStreamProxy {
         }
     }
 
+    private String resolveCachedRedirect(String origUrl) {
+        CachedRedirect hit = redirectCache.get(origUrl);
+        if (hit == null) return origUrl;
+        if (hit.expiresAt > System.currentTimeMillis()) {
+            return hit.target;
+        }
+        redirectCache.remove(origUrl);
+        return origUrl;
+    }
+
+    private void putCachedRedirect(String origUrl, String finalUrl) {
+        if (origUrl == null || finalUrl == null || origUrl.equals(finalUrl)) return;
+        if (redirectCache.size() > 250) {
+            redirectCache.clear();
+        }
+        redirectCache.put(origUrl, new CachedRedirect(finalUrl, System.currentTimeMillis() + REDIRECT_CACHE_TTL_MS));
+    }
+
     private static class UpstreamResult {
         final HttpURLConnection conn;
         final String finalUrl;
@@ -261,7 +294,7 @@ public class LocalStreamProxy {
         }
     }
 
-    private UpstreamResult openWithRedirects(String urlStr, String ua, String range, int depth) throws IOException {
+    private UpstreamResult openWithRedirects(String urlStr, String originalUrl, String ua, String range, int depth) throws IOException {
         if (depth > 6) {
             throw new IOException("Too many redirects");
         }
@@ -273,8 +306,8 @@ public class LocalStreamProxy {
             https.setHostnameVerifier(TRUST_ALL_HOSTNAMES);
         }
         conn.setInstanceFollowRedirects(false);
-        conn.setConnectTimeout(15000);
-        conn.setReadTimeout(25000);
+        conn.setConnectTimeout(9000);
+        conn.setReadTimeout(16000);
         conn.setRequestMethod("GET");
         conn.setRequestProperty("User-Agent", ua);
         conn.setRequestProperty("Accept", "*/*");
@@ -289,8 +322,11 @@ public class LocalStreamProxy {
             conn.disconnect();
             if (location != null && !location.isEmpty()) {
                 URL next = new URL(url, location);
-                return openWithRedirects(next.toString(), ua, range, depth + 1);
+                return openWithRedirects(next.toString(), originalUrl, ua, range, depth + 1);
             }
+        }
+        if (depth > 0 && code >= 200 && code < 300) {
+            putCachedRedirect(originalUrl, urlStr);
         }
         return new UpstreamResult(conn, urlStr);
     }

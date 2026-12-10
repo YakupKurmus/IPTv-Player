@@ -20,6 +20,27 @@ const keepAliveHttpsAgent = new https.Agent({
   rejectUnauthorized: false,
 });
 
+// 90s redirect cache eliminates extra IPTV load-balancer redirect round-trips on consecutive segments
+const redirectCache = new Map();
+const REDIRECT_TTL_MS = 90000;
+
+function getCachedRedirect(url) {
+  const hit = redirectCache.get(url);
+  if (!hit) return null;
+  if (Date.now() > hit.expiresAt) {
+    redirectCache.delete(url);
+    return null;
+  }
+  return hit.target;
+}
+
+function setCachedRedirect(fromUrl, toUrl) {
+  if (redirectCache.size > 400) {
+    redirectCache.clear();
+  }
+  redirectCache.set(fromUrl, { target: toUrl, expiresAt: Date.now() + REDIRECT_TTL_MS });
+}
+
 function validateTargetUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') {
     throw new Error('Fehlende Ziel-URL');
@@ -37,7 +58,7 @@ function validateTargetUrl(rawUrl) {
 
 /**
  * Resilient HTTP/HTTPS request helper supporting self-signed certs,
- * redirects across http/https & custom ports, gzip/deflate, and long timeouts.
+ * cached redirects across http/https & custom ports, gzip/deflate, and fast abort.
  */
 function requestRaw(targetUrl, options = {}, redirectCount = 0) {
   return new Promise((resolve, reject) => {
@@ -45,9 +66,12 @@ function requestRaw(targetUrl, options = {}, redirectCount = 0) {
       return reject(new Error('Zu viele Weiterleitungen (Redirects)'));
     }
 
+    const effectiveUrl =
+      redirectCount === 0 && options.stream ? getCachedRedirect(targetUrl) || targetUrl : targetUrl;
+
     let parsed;
     try {
-      parsed = validateTargetUrl(targetUrl);
+      parsed = validateTargetUrl(effectiveUrl);
     } catch (err) {
       return reject(err);
     }
@@ -77,6 +101,9 @@ function requestRaw(targetUrl, options = {}, redirectCount = 0) {
         if ([301, 302, 303, 307, 308].includes(status) && location) {
           res.resume();
           const nextUrl = new URL(location, parsed).toString();
+          if (options.stream && redirectCount === 0) {
+            setCachedRedirect(targetUrl, nextUrl);
+          }
           return requestRaw(nextUrl, options, redirectCount + 1).then(resolve, reject);
         }
         resolve({ res, req, finalUrl: parsed.toString() });
@@ -233,7 +260,7 @@ function createProxyServer({ serveDist = false, distDir } = {}) {
         userAgent,
         headers: extraHeaders,
         stream: true,
-        timeoutMs: 25000,
+        timeoutMs: 14000,
         signal: controller.signal,
       });
 
@@ -269,6 +296,7 @@ function createProxyServer({ serveDist = false, distDir } = {}) {
         const rewritten = rewriteHlsPlaylist(text, finalUrl, userAgent);
         res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
         res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('X-Accel-Buffering', 'no');
         return res.send(rewritten);
       }
 
@@ -277,6 +305,8 @@ function createProxyServer({ serveDist = false, distDir } = {}) {
         const val = upstream.headers[h];
         if (val) res.setHeader(h, val);
       }
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.setHeader('Cache-Control', 'no-store');
       if (res.socket) res.socket.setNoDelay(true);
       res.flushHeaders();
 

@@ -406,7 +406,7 @@ export const SettingsModal: React.FC = () => {
               </div>
 
               <div style={{ textAlign: 'center', fontSize: 11, color: 'var(--text-muted)', paddingTop: 4 }}>
-                Emsny-IpTv 1.2.0 (macOS · iOS · Windows · Android TV · Web)
+                Emsny-IpTv 1.3.0 (macOS · iOS · Windows · Android TV · Web)
               </div>
             </>
           )}
@@ -1312,24 +1312,34 @@ export const SettingsModal: React.FC = () => {
           )}
 
           {page === 'help' && (
-            <div className="settings-hint" style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-              <strong>Tastenkürzel im Videoplayer:</strong>
-              <br />• Leertaste: Play / Pause
-              <br />• Pfeil links / rechts: ±10 Sekunden (VOD)
-              <br />• M: Stummschalten
-              <br />• F: Vollbild
-              <br />• Esc: Player schließen
+            <div className="settings-hint" style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.65 }}>
+              <strong>Tastatur &amp; TV-Fernbedienung im Videoplayer:</strong>
+              <br />• OK / Enter / Leertaste: HUD öffnen oder Play / Pause
+              <br />• ↑ / ↓ oder CH+ / CH−: Vorheriger / Nächster Live-Kanal
+              <br />• ← / →: Kanalliste (Live-TV) oder ±10 Sek. (Filme/Serien)
+              <br />• Zifferntasten 0–9: Direkte Kanalnummer-Eingabe (TV)
+              <br />• Guide / Menü / Zurück: Kanalliste öffnen, HUD umschalten, schließen
+              <br />• M: Stummschalten · F: Vollbild
+              <br /><br />
+              <strong>Touch-Gesten (iPhone / Android):</strong>
+              <br />• 1× Tippen: Steuerelemente ein-/ausblenden
+              <br />• 2× Tippen links/rechts: ±10 Sek. (VOD) oder Kanal wechseln (Live)
+              <br />• Hoch-/Runterwischen (Live-TV): Schnelles Kanal-Zapping
             </div>
           )}
 
           {page === 'changelog' && (
             <div className="settings-hint" style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-              <strong>Version 1.2.0 — Emsny-IpTv</strong>
-              <br />• Lokale Playlist-Speicherung (IndexedDB) für sofortigen App-Start
-              <br />• Automatische regelmäßige Synchronisation (1 / 6 / 12 / 24 Std.)
+              <strong>Version 1.3.0 — Apple TV Design &amp; Ultra-Schnellstart</strong>
+              <br />• Komplett neues Apple TV Liquid-Glass Design (schwebende Seitenleiste &amp; minimalistisches Player-HUD)
+              <br />• Von Grund auf neue Buffering-Engine (250 ms Hardware-Schnellstart, 2-Stufen-HLS-Puffer, Zero-Stash MPEG-TS, Redirect-Cache)
+              <br />• Mobile Touch-Optimierung (44px+ Touch-Ziele, Doppeltipp &amp; Wisch-Zapping, Bottom-Sheets)
+              <br />• TV-Fernbedienung Pro (Fokus-Gedächtnis, 0–9 Kanal-Direkteingabe, Guide/Menü-Tasten &amp; Shortcut-Leiste)
+              <br /><br />
+              <strong>Version 1.2.0 — Lokale Playlists &amp; Hardware-Player</strong>
+              <br />• Lokale Playlist-Speicherung (IndexedDB) &amp; automatische Synchronisation
               <br />• Hardware-Video- &amp; Audio-Player (Android Media3, iOS AVPlayer, macOS/Windows GPU)
               <br />• Android &amp; Android TV App mit 60-FPS-Fernbedienung &amp; Auto-Fit-Layout
-              <br />• Schnelleres Kanal-Puffern, M3U8/TS Auto-Fallback &amp; Apple Silicon Fix
               <br /><br />
               <strong>Version 1.0.0 — Erstveröffentlichung</strong>
               <br />• Live-TV, TV-Programmführer (EPG), Filme &amp; Serien (VOD), Multi-View
