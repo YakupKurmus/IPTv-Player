@@ -90,6 +90,50 @@ body,
   user-select: none;
 }
 
+html[data-font-scale='small'] {
+  font-size: 90%;
+}
+
+html[data-font-scale='normal'] {
+  font-size: 100%;
+}
+
+html[data-font-scale='large'] {
+  font-size: 112%;
+}
+
+html[data-font-scale='xlarge'] {
+  font-size: 124%;
+}
+
+.accent-swatch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+}
+
+.accent-swatch-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+
+.accent-swatch-btn:hover {
+  transform: scale(1.08);
+}
+
+.accent-swatch-btn.active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.2);
+}
+
 button,
 input,
 select,

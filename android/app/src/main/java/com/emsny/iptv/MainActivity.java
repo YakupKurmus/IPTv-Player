@@ -86,6 +86,18 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public void configureNativePlayer(
+            String bufferPreset,
+            boolean tunneled,
+            boolean preferSoftwareVideo,
+            String aspectMode
+        ) {
+            if (hardwarePlayer != null) {
+                hardwarePlayer.configurePlayback(bufferPreset, tunneled, preferSoftwareVideo, aspectMode);
+            }
+        }
+
+        @JavascriptInterface
         public void setNativeFillMode(boolean fill) {
             if (hardwarePlayer != null) {
                 hardwarePlayer.setFillMode(fill);

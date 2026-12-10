@@ -186,17 +186,36 @@ export type EpgStyle = 'colorful' | 'grayscale';
 export type EpgLayout = 'list' | 'grid';
 export type LiveStreamFormat = 'ts' | 'm3u8';
 export type PlayerEngine = 'hlsjs' | 'native';
+export type BufferPreset = 'none' | 'small' | 'normal' | 'large' | 'very-large';
+export type DecoderMode = 'hardware' | 'software';
+export type AspectRatioMode = 'fit' | 'fill' | 'stretch';
+export type ExternalPlayerMode = 'never' | 'vod' | 'always';
+export type ChannelSorting = 'playlist' | 'name-asc' | 'name-desc';
+export type AccentColorPreset = 'blue' | 'red' | 'teal' | 'purple' | 'amber';
+export type FontScalePreset = 'small' | 'normal' | 'large' | 'xlarge';
+export type RemoteUpDownAction = 'zap' | 'zap-reverse' | 'list';
+export type RemoteLeftRightAction = 'list' | 'hud' | 'zap';
+export type RemoteOkAction = 'hud' | 'list' | 'playpause';
+export type RemoteBackAction = 'close' | 'confirm';
 
 export interface AppSettings {
   // Allgemeine Einstellungen
   refreshInterval: RefreshInterval;
+  updatePlaylistsOnStart: boolean;
+  confirmExitOnBack: boolean;
+  clockFormat: '24h' | '12h';
   userAgent: string;
   customProxyUrl: string;
   xtreamRemoteSettings: boolean;
   preferredLiveFormat: LiveStreamFormat;
   debugMode: boolean;
 
-  // Benutzeroberfläche
+  // Playlists & Kanalliste
+  channelSorting: ChannelSorting;
+  showChannelNumbers: boolean;
+  showChannelProgress: boolean;
+
+  // Benutzeroberfläche (Erscheinungsbild)
   homeSections: {
     continueWatching: boolean;
     epgPreview: boolean;
@@ -209,17 +228,34 @@ export interface AppSettings {
   showFavoritesInSidebar: boolean;
   expandSectionsByDefault: boolean;
   theme: ThemeMode;
+  accentColor: AccentColorPreset;
+  fontSizeScale: FontScalePreset;
   epgStyle: EpgStyle;
   epgLayout: EpgLayout;
+  twoLineProgramTitles: boolean;
+  logosPriority: 'playlist' | 'epg' | 'none';
+  showClockInPlayer: boolean;
+  showStreamTelemetry: boolean;
+  showTvRemoteHints: boolean;
+  hudTimeoutSec: number;
 
-  // Player-Einstellungen
+  // Wiedergabe (Player-Einstellungen)
   autoPlayNextEpisode: boolean;
   showNextEpisodeButton: boolean;
   autoSelectFirstFile: boolean;
   fallbackPlayer: boolean;
+  autoReconnectStream: boolean;
   playerEngine: PlayerEngine;
+  bufferPreset: BufferPreset;
   bufferDurationSec: number;
   channelSwitchDelayMs: number;
+  videoDecoder: DecoderMode;
+  audioDecoder: DecoderMode;
+  audioPassthrough: boolean;
+  tunneledPlayback: boolean;
+  audioOffsetMs: number;
+  defaultAspectRatio: AspectRatioMode;
+  useExternalPlayer: ExternalPlayerMode;
   adaptiveFrameRate: boolean;
   hardwareDecoding: boolean;
   asyncDecompression: boolean;
@@ -229,11 +265,33 @@ export interface AppSettings {
   preferredSubtitleLang: string;
   subtitleFontSizePx: number;
 
-  // EPG & Netzwerk & Integrationen
+  // Fernbedienung & Touch-Gesten
+  remoteUpDownAction: RemoteUpDownAction;
+  remoteLeftRightAction: RemoteLeftRightAction;
+  remoteOkAction: RemoteOkAction;
+  remoteBackAction: RemoteBackAction;
+  numericZapTimeoutMs: number;
+  touchSwipeZap: boolean;
+  touchDoubleTapAction: boolean;
+
+  // Jugendschutz (Parental Control)
+  parentalEnabled: boolean;
+  parentalPin: string;
+  parentalLockAdultCategories: boolean;
+  parentalLockSettings: boolean;
+
+  // EPG & Aufnahmen (DVR) & Netzwerk & Integrationen
   epgAutoRefresh: boolean;
+  epgUpdateOnStart: boolean;
+  epgUpdateIntervalHours: number;
+  epgPastDays: number;
+  epgTimeOffsetMin: number;
   vpnEnabled: boolean;
   vpnProvider: string;
   dvrServerUrl: string;
+  recordingLeadMin: number;
+  recordingTrailMin: number;
+  recordingDefaultDurationMin: number;
   traktConnected: boolean;
   traktUsername: string;
   openSubtitlesApiKey: string;

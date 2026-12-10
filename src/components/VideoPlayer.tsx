@@ -66,6 +66,7 @@ export const VideoPlayer: React.FC = () => {
     scheduleRecording,
     updatePlaybackProgress,
     getCurrentProgram,
+    formatClockTime,
     settings,
     showToast,
   } = useApp();
@@ -79,6 +80,8 @@ export const VideoPlayer: React.FC = () => {
   const digitTimerRef = useRef<number | null>(null);
   const gestureHintTimerRef = useRef<number | null>(null);
   const fallbackTriedRef = useRef(false);
+  const reconnectTriedRef = useRef(false);
+  const lastBackPressRef = useRef<number>(0);
   const failureHandlerRef = useRef<(reason: string) => void>(() => {});
   const lastPlaybackKeyRef = useRef<string>('');
   const lastResolvedUrlRef = useRef<string>('');
@@ -99,7 +102,7 @@ export const VideoPlayer: React.FC = () => {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [hudVisible, setHudVisible] = useState(true);
-  const [fillMode, setFillMode] = useState(false);
+  const [fillMode, setFillMode] = useState(() => settings.defaultAspectRatio !== 'fit');
   const [qualityLevels, setQualityLevels] = useState<Array<{ index: number; label: string }>>([]);
   const [selectedQuality, setSelectedQuality] = useState(-1);
   const [openMenu, setOpenMenu] = useState<'quality' | 'subtitles' | 'audio' | 'more' | null>(null);
@@ -134,12 +137,18 @@ export const VideoPlayer: React.FC = () => {
     }, 900);
   }, []);
 
+  // Keep defaultAspectRatio synced when user updates Playback settings
+  useEffect(() => {
+    setFillMode(settings.defaultAspectRatio !== 'fit');
+  }, [settings.defaultAspectRatio]);
+
   // Reset per-channel format override & fallback state when switching items
   const playbackKey = activePlayback ? `${activePlayback.itemId}::${activePlayback.streamUrl}` : '';
   useEffect(() => {
     if (playbackKey !== lastPlaybackKeyRef.current) {
       lastPlaybackKeyRef.current = playbackKey;
       fallbackTriedRef.current = false;
+      reconnectTriedRef.current = false;
       setFormatOverride('auto');
       setRetryNonce(0);
     }
@@ -153,12 +162,22 @@ export const VideoPlayer: React.FC = () => {
     }
   }, [activePlayback?.itemId, activePlayback?.type, activePlayback?.channel?.category]);
 
-  // Channels belonging to active playlist
+  // Channels belonging to active playlist (respecting channelSorting setting)
   const playlistChannels = useMemo(() => {
-    if (!activePlayback) return channels;
-    const samePl = channels.filter((c) => c.playlistId === activePlayback.playlistId);
-    return samePl.length > 0 ? samePl : channels;
-  }, [channels, activePlayback]);
+    const base = !activePlayback
+      ? channels
+      : (() => {
+          const samePl = channels.filter((c) => c.playlistId === activePlayback.playlistId);
+          return samePl.length > 0 ? samePl : channels;
+        })();
+    if (settings.channelSorting === 'name-asc') {
+      return [...base].sort((a, b) => a.name.localeCompare(b.name, 'de'));
+    }
+    if (settings.channelSorting === 'name-desc') {
+      return [...base].sort((a, b) => b.name.localeCompare(a.name, 'de'));
+    }
+    return base;
+  }, [channels, activePlayback, settings.channelSorting]);
 
   const categoryList = useMemo(() => {
     const counts = new Map<string, number>();
@@ -306,7 +325,7 @@ export const VideoPlayer: React.FC = () => {
       if (cancelled) return;
       clearLoadingTimers();
 
-      if (isLive && !fallbackTriedRef.current && canConvertLiveFormat(rawUrl)) {
+      if (settings.fallbackPlayer && isLive && !fallbackTriedRef.current && canConvertLiveFormat(rawUrl)) {
         const nextFormat: 'm3u8' | 'ts' | null = isAppleMobile
           ? plan.effectiveFormat !== 'm3u8'
             ? 'm3u8'
@@ -324,6 +343,15 @@ export const VideoPlayer: React.FC = () => {
           setFormatOverride(nextFormat);
           return;
         }
+      }
+
+      if (settings.autoReconnectStream && !reconnectTriedRef.current) {
+        reconnectTriedRef.current = true;
+        showToast({ variant: 'info', message: 'Verbindung wird automatisch wiederhergestellt…' });
+        window.setTimeout(() => {
+          if (!cancelled) setRetryNonce((n) => n + 1);
+        }, 1200);
+        return;
       }
 
       setStreamError(reason);
@@ -368,6 +396,18 @@ export const VideoPlayer: React.FC = () => {
     cleanup();
     cancelled = false;
 
+    // External player handoff if user configured "Externer Player" on Android/TV
+    if (
+      useAndroidHwPlayer &&
+      window.emsnyAndroid?.openExternalPlayer &&
+      (settings.useExternalPlayer === 'always' ||
+        (settings.useExternalPlayer === 'vod' && !isLive))
+    ) {
+      window.emsnyAndroid.openExternalPlayer(plan.rawUrl, activePlayback.title);
+      closePlayer();
+      return cleanup;
+    }
+
     // Show quick recovery helper after 3.2s if stream hasn't rendered first frame yet
     slowHintTimerRef.current = window.setTimeout(() => {
       if (!cancelled && (useAndroidHwPlayer ? !nativeReadyRef.current : video.readyState < 2)) {
@@ -384,10 +424,17 @@ export const VideoPlayer: React.FC = () => {
       }
     }, 10000);
 
-    // 1. Android / Android TV: Warm Hardware Media3 ExoPlayer (250ms first-frame!)
+    // 1. Android / Android TV: Warm Hardware Media3 ExoPlayer (with configured bufferPreset, tunneling & decoder)
     if (useAndroidHwPlayer && window.emsnyAndroid?.playNative) {
       document.documentElement.classList.add('native-player-active');
       document.body.classList.add('native-player-active');
+
+      window.emsnyAndroid.configureNativePlayer?.(
+        settings.bufferPreset || 'small',
+        Boolean(settings.tunneledPlayback),
+        settings.videoDecoder === 'software',
+        settings.defaultAspectRatio || 'fit'
+      );
 
       onNativeEvent = (evt: Event) => {
         if (cancelled) return;
@@ -464,12 +511,22 @@ export const VideoPlayer: React.FC = () => {
     }
 
     // 2. macOS / Windows / iOS / Web: Ground-Up Fast Stream Engine
+    const presetSeconds: Record<string, number> = {
+      none: 1,
+      small: 2,
+      normal: 4,
+      large: 8,
+      'very-large': 14,
+    };
+    const effectiveBufferSec =
+      presetSeconds[settings.bufferPreset] ?? settings.bufferDurationSec ?? 2;
+
     const session = startFastWebStream({
       video,
       plan,
       isLive,
       startAtSeconds: activePlayback.startAtSeconds,
-      bufferDurationSec: settings.bufferDurationSec,
+      bufferDurationSec: effectiveBufferSec,
       playerEngine: settings.playerEngine,
       onQualityLevels: (lvls) => {
         if (!cancelled) setQualityLevels(lvls);
@@ -492,25 +549,34 @@ export const VideoPlayer: React.FC = () => {
     useAndroidHwPlayer,
     formatOverride,
     retryNonce,
+    settings.bufferPreset,
     settings.bufferDurationSec,
     settings.playerEngine,
     settings.preferredLiveFormat,
     settings.userAgent,
+    settings.fallbackPlayer,
+    settings.autoReconnectStream,
+    settings.tunneledPlayback,
+    settings.videoDecoder,
+    settings.defaultAspectRatio,
+    settings.useExternalPlayer,
     clearLoadingTimers,
+    closePlayer,
     markStreamReady,
     showToast,
     updatePlaybackProgress,
   ]);
 
+  const defaultHudTimeoutMs = Math.max(2000, (settings.hudTimeoutSec || 5) * 1000);
   const bumpHud = useCallback(
-    (timeoutMs = 4500) => {
+    (timeoutMs?: number) => {
       setHudVisible(true);
       if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
       hideTimerRef.current = window.setTimeout(() => {
         if (!drawerOpen && !openMenu) setHudVisible(false);
-      }, timeoutMs);
+      }, timeoutMs ?? defaultHudTimeoutMs);
     },
-    [drawerOpen, openMenu]
+    [drawerOpen, openMenu, defaultHudTimeoutMs]
   );
 
   const seekByDelta = useCallback(
@@ -569,6 +635,15 @@ export const VideoPlayer: React.FC = () => {
         setDrawerOpen(false);
       } else if (hudVisible && document.body.classList.contains('tv-mode') && !streamError) {
         setHudVisible(false);
+      } else if (settings.remoteBackAction === 'confirm' && !streamError) {
+        const now = Date.now();
+        if (now - lastBackPressRef.current < 2200) {
+          lastBackPressRef.current = 0;
+          closePlayer();
+        } else {
+          lastBackPressRef.current = now;
+          flashGestureFeedback('Nochmals Zurück zum Beenden');
+        }
       } else {
         closePlayer();
       }
@@ -587,7 +662,7 @@ export const VideoPlayer: React.FC = () => {
             showToast({ variant: 'info', message: `Kanal #${num} nicht vorhanden (1–${zappingList.length})` });
           }
           setChannelDigits('');
-        }, 1250);
+        }, settings.numericZapTimeoutMs || 1200);
         return next;
       });
     };
@@ -663,31 +738,54 @@ export const VideoPlayer: React.FC = () => {
         handleRemoteAction(e.key);
       } else if (e.key === 'Enter' && !hudVisible && !drawerOpen && !streamError) {
         e.preventDefault();
-        showHudAndFocusCenter();
+        if (settings.remoteOkAction === 'list' && isLive) {
+          if (activePlayback.channel?.category) setDrawerCategory(activePlayback.channel.category);
+          setDrawerOpen(true);
+          setHudVisible(true);
+        } else if (settings.remoteOkAction === 'playpause') {
+          togglePlay();
+          bumpHud();
+        } else {
+          showHudAndFocusCenter();
+        }
       } else if (e.key === ' ') {
         e.preventDefault();
         togglePlay();
         bumpHud();
       } else if (e.key === 'm' || e.key === 'M') {
         setMuted((m) => !m);
-      } else if (isLive && !drawerOpen && !hudVisible && (e.key === 'ArrowUp' || e.key === 'PageUp')) {
+      } else if (isLive && !drawerOpen && !hudVisible && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
         e.preventDefault();
-        switchChannel(-1);
-        bumpHud(2800);
-      } else if (isLive && !drawerOpen && !hudVisible && (e.key === 'ArrowDown' || e.key === 'PageDown')) {
-        e.preventDefault();
-        switchChannel(1);
-        bumpHud(2800);
+        if (settings.remoteUpDownAction === 'list') {
+          if (activePlayback.channel?.category) setDrawerCategory(activePlayback.channel.category);
+          setDrawerOpen(true);
+          setHudVisible(true);
+        } else {
+          const isUp = e.key === 'ArrowUp';
+          const delta: -1 | 1 =
+            settings.remoteUpDownAction === 'zap-reverse'
+              ? isUp ? 1 : -1
+              : isUp ? -1 : 1;
+          switchChannel(delta);
+          bumpHud(2800);
+        }
       } else if (isLive && (e.key === 'PageUp' || e.key === 'PageDown')) {
         e.preventDefault();
         switchChannel(e.key === 'PageUp' ? -1 : 1);
       } else if (isLive && !drawerOpen && !hudVisible && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
         e.preventDefault();
-        if (activePlayback.channel?.category) {
-          setDrawerCategory(activePlayback.channel.category);
+        if (settings.remoteLeftRightAction === 'hud') {
+          showHudAndFocusCenter();
+        } else if (settings.remoteLeftRightAction === 'zap') {
+          switchChannel(e.key === 'ArrowLeft' ? -1 : 1);
+          bumpHud(2800);
+        } else {
+          if (activePlayback.channel?.category) {
+            setDrawerCategory(activePlayback.channel.category);
+          }
+          setDrawerOpen(true);
+          setHudVisible(true);
         }
-        setDrawerOpen(true);
-        setHudVisible(true);
       } else if (e.key === 'ArrowRight' && !isLive && !hudVisible) {
         seekByDelta(10);
         flashGestureFeedback('+10 Sek.');
@@ -728,6 +826,11 @@ export const VideoPlayer: React.FC = () => {
     isLive,
     zappingList,
     useAndroidHwPlayer,
+    settings.remoteBackAction,
+    settings.numericZapTimeoutMs,
+    settings.remoteOkAction,
+    settings.remoteUpDownAction,
+    settings.remoteLeftRightAction,
     switchChannel,
     togglePlay,
     seekByDelta,
@@ -811,8 +914,8 @@ export const VideoPlayer: React.FC = () => {
     const absX = Math.abs(dx);
     const absY = Math.abs(dy);
 
-    // Vertical swipe on Live TV -> fast channel zap
-    if (isLive && absY > 75 && absY > absX * 1.4 && Date.now() - start.time < 600) {
+    // Vertical swipe on Live TV -> fast channel zap (when enabled in settings)
+    if (settings.touchSwipeZap && isLive && absY > 75 && absY > absX * 1.4 && Date.now() - start.time < 600) {
       if (dy < 0) {
         switchChannel(1);
         flashGestureFeedback('Nächster Kanal');
@@ -831,7 +934,12 @@ export const VideoPlayer: React.FC = () => {
         changed.clientX < w * 0.34 ? 'left' : changed.clientX > w * 0.66 ? 'right' : 'center';
       const now = Date.now();
 
-      if (now - lastTapRef.current.time < 290 && lastTapRef.current.side === side && side !== 'center') {
+      if (
+        settings.touchDoubleTapAction &&
+        now - lastTapRef.current.time < 290 &&
+        lastTapRef.current.side === side &&
+        side !== 'center'
+      ) {
         if (singleTapTimerRef.current) {
           window.clearTimeout(singleTapTimerRef.current);
           singleTapTimerRef.current = null;
@@ -851,10 +959,10 @@ export const VideoPlayer: React.FC = () => {
       if (singleTapTimerRef.current) window.clearTimeout(singleTapTimerRef.current);
       singleTapTimerRef.current = window.setTimeout(() => {
         setHudVisible((vis) => {
-          if (!vis) bumpHud(4500);
+          if (!vis) bumpHud();
           return !vis;
         });
-      }, 220);
+      }, settings.touchDoubleTapAction ? 220 : 40);
     }
   };
 
@@ -870,7 +978,7 @@ export const VideoPlayer: React.FC = () => {
       ? `Favoriten (${playlistChannels.filter((c) => favorites.has(c.id)).length})`
       : activeDrawerCategory;
 
-  const nowClock = new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  const nowClock = formatClockTime();
   const currentChannelIndex = isLive
     ? zappingList.findIndex((c) => c.id === activePlayback.itemId)
     : -1;
@@ -878,7 +986,7 @@ export const VideoPlayer: React.FC = () => {
   return (
     <div
       className="player-overlay"
-      onMouseMove={() => bumpHud(4200)}
+      onMouseMove={() => bumpHud()}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
       onClick={() => {
@@ -1061,11 +1169,14 @@ export const VideoPlayer: React.FC = () => {
                 className="player-capsule-btn"
                 onClick={() => {
                   if (activePlayback.channel) {
+                    const durMin =
+                      (settings.recordingDefaultDurationMin || 60) +
+                      (settings.recordingTrailMin || 0);
                     scheduleRecording(
                       activePlayback.channel,
                       activePlayback.subtitle || activePlayback.title,
                       Date.now(),
-                      Date.now() + 3600 * 1000
+                      Date.now() + durMin * 60 * 1000
                     );
                   }
                 }}
@@ -1230,7 +1341,7 @@ export const VideoPlayer: React.FC = () => {
             <div className="player-info-block">
               <span className="player-sub-label">
                 {isLive
-                  ? `${currentChannelIndex >= 0 ? `#${currentChannelIndex + 1} · ` : ''}${
+                  ? `${settings.showChannelNumbers && currentChannelIndex >= 0 ? `#${currentChannelIndex + 1} · ` : ''}${
                       activePlayback.channel?.category || activePlayback.playlistName
                     }`
                   : activePlayback.subtitle || activePlayback.playlistName}
@@ -1252,12 +1363,12 @@ export const VideoPlayer: React.FC = () => {
                 {(nativeAudioCodec || activePlayback.audioFormat) && (
                   <span className="tech-badge">{nativeAudioCodec || activePlayback.audioFormat}</span>
                 )}
-                {startupMs !== null && (
+                {settings.showStreamTelemetry && startupMs !== null && (
                   <span className="tech-badge tech-badge-fast">
                     ⚡ {(startupMs / 1000).toFixed(1)}s
                   </span>
                 )}
-                {bufferAheadSec > 0.2 && (
+                {settings.showStreamTelemetry && bufferAheadSec > 0.2 && (
                   <span className="tech-badge">
                     Puffer {bufferAheadSec.toFixed(1)}s
                   </span>
@@ -1433,19 +1544,23 @@ export const VideoPlayer: React.FC = () => {
 
             <span className="player-time-stamp right">
               {isLive
-                ? `${nowClock}${activePlayback.subtitle ? ` · ${activePlayback.subtitle}` : ''}`
+                ? `${settings.showClockInPlayer ? nowClock : ''}${
+                    settings.showClockInPlayer && activePlayback.subtitle ? ' · ' : ''
+                  }${activePlayback.subtitle || ''}`
                 : `-${formatTime(Math.max(0, duration - currentTime))}`}
             </span>
           </div>
 
           {/* Subtle Android TV Remote Guide Hint */}
-          <div className="tv-remote-hint-bar">
-            <span><strong>OK</strong> Steuern</span>
-            <span><strong>↑ ↓ / CH</strong> Sender wechseln</span>
-            <span><strong>← →</strong> Kanalliste</span>
-            <span><strong>0–9</strong> Kanalnummer</span>
-            <span><strong>Zurück</strong> Schließen</span>
-          </div>
+          {settings.showTvRemoteHints && (
+            <div className="tv-remote-hint-bar">
+              <span><strong>OK</strong> Steuern</span>
+              <span><strong>↑ ↓ / CH</strong> Sender wechseln</span>
+              <span><strong>← →</strong> Kanalliste</span>
+              <span><strong>0–9</strong> Kanalnummer</span>
+              <span><strong>Zurück</strong> Schließen</span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -1571,7 +1686,9 @@ export const VideoPlayer: React.FC = () => {
                       className={`channel-drawer-item ${isActive ? 'active' : ''}`}
                       onClick={() => playChannel(ch)}
                     >
-                      <span className="drawer-ch-num">{idx + 1}</span>
+                      {settings.showChannelNumbers && (
+                        <span className="drawer-ch-num">{idx + 1}</span>
+                      )}
                       <span
                         className="drawer-ch-logo"
                         style={{

@@ -59,6 +59,11 @@ public class NativeHardwarePlayer {
 
     private ExoPlayer player;
     private boolean playerConfiguredForLive = true;
+    private String configuredBufferPreset = "small";
+    private boolean configuredTunneled = false;
+    private boolean configuredSoftwareVideo = false;
+    private String configuredAspectMode = "fit";
+
     private PlayerView playerView;
     private WebView attachedWebView;
     private boolean active = false;
@@ -87,6 +92,49 @@ public class NativeHardwarePlayer {
         this.eventSink = eventSink;
     }
 
+    public void configurePlayback(
+        String bufferPreset,
+        boolean tunneled,
+        boolean preferSoftwareVideo,
+        String aspectMode
+    ) {
+        mainHandler.post(() -> {
+            String nextPreset = (bufferPreset != null && !bufferPreset.isEmpty()) ? bufferPreset : "small";
+            String nextAspect = (aspectMode != null && !aspectMode.isEmpty()) ? aspectMode : "fit";
+            boolean needsRebuild =
+                !nextPreset.equals(configuredBufferPreset) ||
+                tunneled != configuredTunneled ||
+                preferSoftwareVideo != configuredSoftwareVideo;
+            configuredBufferPreset = nextPreset;
+            configuredTunneled = tunneled;
+            configuredSoftwareVideo = preferSoftwareVideo;
+            configuredAspectMode = nextAspect;
+
+            if (playerView != null) {
+                applyAspectModeToView(nextAspect);
+            }
+            if (needsRebuild && player != null && !active) {
+                try {
+                    player.stop();
+                    player.release();
+                } catch (Throwable ignored) {
+                }
+                player = null;
+            }
+        });
+    }
+
+    private void applyAspectModeToView(String aspectMode) {
+        if (playerView == null) return;
+        if ("fill".equals(aspectMode)) {
+            playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM);
+        } else if ("stretch".equals(aspectMode)) {
+            playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FILL);
+        } else {
+            playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
+        }
+    }
+
     private void ensureAttached(WebView webView) {
         if (webView != null) {
             attachedWebView = webView;
@@ -97,7 +145,7 @@ public class NativeHardwarePlayer {
             playerView.setKeepScreenOn(true);
             playerView.setBackgroundColor(Color.BLACK);
             playerView.setShutterBackgroundColor(Color.BLACK);
-            playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
+            applyAspectModeToView(configuredAspectMode);
             playerView.setVisibility(View.GONE);
         }
         if (attachedWebView != null && playerView.getParent() == null) {
@@ -132,25 +180,61 @@ public class NativeHardwarePlayer {
         }
 
         DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(activity)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+            .setExtensionRendererMode(
+                configuredSoftwareVideo
+                    ? DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                    : DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+            )
             .setEnableDecoderFallback(true);
 
         DefaultTrackSelector trackSelector = new DefaultTrackSelector(activity);
         trackSelector.setParameters(
             trackSelector.buildUponParameters()
-                .setTunnelingEnabled(false)
+                .setTunnelingEnabled(configuredTunneled)
                 .setExceedVideoConstraintsIfNecessary(true)
                 .setExceedAudioConstraintsIfNecessary(true)
         );
 
-        // Ultra-fast startup LoadControl: render first frame after just 250ms of live media!
+        int minBufMs;
+        int maxBufMs;
+        int playBufMs;
+        int rebufMs;
+        switch (configuredBufferPreset) {
+            case "none":
+                minBufMs = isLive ? 600 : 1800;
+                maxBufMs = isLive ? 6000 : 18000;
+                playBufMs = isLive ? 150 : 250;
+                rebufMs = isLive ? 300 : 500;
+                break;
+            case "normal":
+                minBufMs = isLive ? 3000 : 6000;
+                maxBufMs = isLive ? 24000 : 45000;
+                playBufMs = isLive ? 600 : 800;
+                rebufMs = isLive ? 1200 : 1800;
+                break;
+            case "large":
+                minBufMs = isLive ? 6000 : 12000;
+                maxBufMs = isLive ? 40000 : 60000;
+                playBufMs = isLive ? 1500 : 2000;
+                rebufMs = isLive ? 2500 : 3500;
+                break;
+            case "very-large":
+                minBufMs = isLive ? 12000 : 20000;
+                maxBufMs = isLive ? 60000 : 90000;
+                playBufMs = isLive ? 2500 : 3500;
+                rebufMs = isLive ? 4000 : 5000;
+                break;
+            case "small":
+            default:
+                minBufMs = isLive ? 1500 : 4000;
+                maxBufMs = isLive ? 14000 : 35000;
+                playBufMs = isLive ? 250 : 400;
+                rebufMs = isLive ? 600 : 1000;
+                break;
+        }
+
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                isLive ? 1500 : 4000,   // minBufferMs
-                isLive ? 14000 : 35000, // maxBufferMs
-                isLive ? 250 : 400,     // bufferForPlaybackMs -> instant first frame!
-                isLive ? 600 : 1000     // bufferForPlaybackAfterRebufferMs
-            )
+            .setBufferDurationsMs(minBufMs, maxBufMs, playBufMs, rebufMs)
             .setBackBuffer(isLive ? 2000 : 8000, false)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build();

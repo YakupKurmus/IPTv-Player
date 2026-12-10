@@ -11,6 +11,9 @@ export const LiveTvView: React.FC<{ playlistId: string; initialCategory?: string
   const {
     channels,
     continueWatching,
+    settings,
+    parentalUnlocked,
+    isAdultCategory,
     getPlaylistName,
     getPlaylistColor,
     playChannel,
@@ -28,10 +31,27 @@ export const LiveTvView: React.FC<{ playlistId: string; initialCategory?: string
   const plName = getPlaylistName(playlistId);
   const plColor = getPlaylistColor(playlistId);
 
-  const plChannels = useMemo(
-    () => channels.filter((c) => c.playlistId === playlistId),
-    [channels, playlistId]
-  );
+  const plChannels = useMemo(() => {
+    let base = channels.filter((c) => c.playlistId === playlistId);
+    if (settings.parentalEnabled && settings.parentalLockAdultCategories && !parentalUnlocked) {
+      base = base.filter((c) => !isAdultCategory(c.category));
+    }
+    if (settings.channelSorting === 'name-asc') {
+      return [...base].sort((a, b) => a.name.localeCompare(b.name, 'de'));
+    }
+    if (settings.channelSorting === 'name-desc') {
+      return [...base].sort((a, b) => b.name.localeCompare(a.name, 'de'));
+    }
+    return base;
+  }, [
+    channels,
+    playlistId,
+    settings.parentalEnabled,
+    settings.parentalLockAdultCategories,
+    settings.channelSorting,
+    parentalUnlocked,
+    isAdultCategory,
+  ]);
 
   const recentLive = useMemo(() => {
     const fromCw = continueWatching.filter(

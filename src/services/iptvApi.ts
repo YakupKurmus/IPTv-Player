@@ -33,6 +33,12 @@ declare global {
       setNativePaused?: (paused: boolean) => void;
       setNativeVolume?: (volume: number) => void;
       seekNative?: (positionMs: number) => void;
+      configureNativePlayer?: (
+        bufferPreset: string,
+        tunneled: boolean,
+        preferSoftwareVideo: boolean,
+        aspectMode: string
+      ) => void;
       setNativeFillMode?: (fill: boolean) => void;
       selectNativeAudioTrack?: (trackIndex: number) => void;
       openExternalPlayer?: (url: string, title: string) => void;

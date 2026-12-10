@@ -147,6 +147,12 @@ interface AppContextValue {
   getCurrentProgram: (channel: LiveChannel) => EpgProgram | undefined;
   getPlaylistName: (playlistId: string) => string;
   getPlaylistColor: (playlistId: string) => string;
+  formatClockTime: (dateOrMs?: number | Date) => string;
+
+  parentalUnlocked: boolean;
+  unlockParental: (pin: string) => boolean;
+  lockParental: () => void;
+  isAdultCategory: (categoryName: string) => boolean;
 
   toast: ToastNotice | null;
   showToast: (toast: Omit<ToastNotice, 'id'>) => void;
@@ -190,11 +196,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     () => persisted?.settings ?? DEFAULT_SETTINGS
   );
 
-  const [route, setRoute] = useState<ActiveRoute>({ view: 'start' });
+  const [route, setRoute] = useState<ActiveRoute>(() =>
+    (persisted?.settings?.startAction ?? DEFAULT_SETTINGS.startAction) === 'epg'
+      ? { view: 'epg' }
+      : { view: 'start' }
+  );
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeModal, setActiveModal] = useState<ModalState>(null);
   const [detailTarget, setDetailTarget] = useState<DetailTarget>(null);
   const [activePlayback, setActivePlayback] = useState<ActivePlayback | null>(null);
+  const [parentalUnlocked, setParentalUnlocked] = useState(false);
 
   const [multiViewOpen, setMultiViewOpen] = useState(false);
   const [multiViewChannels, setMultiViewChannels] = useState<LiveChannel[]>(() =>
@@ -232,7 +243,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Keep iptvApi custom HTTPS proxy URL synchronized immediately
   setCustomProxyUrl(settings.customProxyUrl || '');
 
-  // Apply theme to document
+  // Apply theme, accent color, and font scale to document live
   useEffect(() => {
     const root = document.documentElement;
     if (settings.theme === 'system') {
@@ -241,7 +252,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } else {
       root.setAttribute('data-theme', settings.theme);
     }
-  }, [settings.theme]);
+
+    const accentHexMap: Record<AppSettings['accentColor'], string> = {
+      blue: '#0a84ff',
+      red: '#ff3b30',
+      teal: '#14b8a6',
+      purple: '#bf5af2',
+      amber: '#ff9f0a',
+    };
+    const hex = accentHexMap[settings.accentColor] || '#0a84ff';
+    root.style.setProperty('--accent-blue', hex);
+    root.style.setProperty('--accent-red-pill', hex);
+    root.setAttribute('data-font-scale', settings.fontSizeScale || 'normal');
+  }, [settings.theme, settings.accentColor, settings.fontSizeScale]);
 
   // Persist lightweight state whenever it changes
   useEffect(() => {
@@ -270,6 +293,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [playlists]
   );
 
+  const formatClockTime = useCallback(
+    (dateOrMs?: number | Date) => {
+      const d = dateOrMs instanceof Date ? dateOrMs : new Date(dateOrMs ?? Date.now());
+      return d.toLocaleTimeString(settings.clockFormat === '12h' ? 'en-US' : 'de-DE', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: settings.clockFormat === '12h',
+      });
+    },
+    [settings.clockFormat]
+  );
+
+  const unlockParental = useCallback(
+    (pin: string) => {
+      const expected = (settings.parentalPin || '0000').trim();
+      if (pin.trim() === expected) {
+        setParentalUnlocked(true);
+        showToast({ variant: 'success', message: 'Jugendschutz vorübergehend entsperrt' });
+        return true;
+      }
+      showToast({ variant: 'error', message: 'Falscher Jugendschutz-PIN' });
+      return false;
+    },
+    [settings.parentalPin, showToast]
+  );
+
+  const lockParental = useCallback(() => {
+    setParentalUnlocked(false);
+    showToast({ variant: 'info', message: 'Jugendschutz gesperrt' });
+  }, [showToast]);
+
+  const isAdultCategory = useCallback((categoryName: string) => {
+    return /\b(xxx|adult|erotik|erotic|18\+|porn|for adults|sex)\b/i.test(categoryName || '');
+  }, []);
+
   const toggleFavorite = useCallback((itemId: string) => {
     setFavoritesList((prev) =>
       prev.includes(itemId) ? prev.filter((id) => id !== itemId) : [itemId, ...prev]
@@ -286,14 +344,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     (channel: LiveChannel): EpgProgram[] => {
       const targetKey = (channel.epgId || channel.id).toLowerCase();
       const chName = channel.name.toLowerCase();
+      const offsetMs = (settings.epgTimeOffsetMin || 0) * 60 * 1000;
       return epgPrograms
         .filter((p) => {
           const cid = p.channelId.toLowerCase();
           return cid === targetKey || cid === chName || chName.includes(cid);
         })
+        .map((p) => (offsetMs !== 0 ? { ...p, start: p.start + offsetMs, end: p.end + offsetMs } : p))
         .sort((a, b) => a.start - b.start);
     },
-    [epgPrograms]
+    [epgPrograms, settings.epgTimeOffsetMin]
   );
 
   const getCurrentProgram = useCallback(
@@ -900,6 +960,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addLog(`${validSnapshots.length} Playlist(s) sofort aus lokalem Speicher geladen`);
       }
 
+      // Auto-resume last watched Live TV channel if configured ("Beim App-Start -> Letzten Kanal")
+      if (!cancelled && settingsRef.current.startAction === 'lastChannel') {
+        const lastLive = continueWatching.find((w) => w.itemType === 'live');
+        const allCachedChannels = [
+          ...DEMO_CHANNELS,
+          ...validSnapshots.flatMap((s) => s.channels || []),
+        ];
+        const match =
+          (lastLive && allCachedChannels.find((c) => c.id === lastLive.itemId)) ||
+          allCachedChannels[0];
+        if (match) {
+          playChannel(match);
+        }
+      }
+
       // Check which remote playlists need initial download or periodic refresh
       const now = Date.now();
       const customPlaylists = playlistsRef.current.filter(
@@ -911,10 +986,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const effectiveInterval = pl.autoSyncInterval || settingsRef.current.refreshInterval;
         const intervalMs = getRefreshIntervalMs(effectiveInterval);
         const needsInitialSync = !snap;
+        const forceOnStart = settingsRef.current.updatePlaylistsOnStart;
         const isDueForSync =
           Boolean(snap) && intervalMs !== null && now - snap!.savedAt >= intervalMs;
 
-        if (needsInitialSync || isDueForSync) {
+        if (needsInitialSync || forceOnStart || isDueForSync) {
           try {
             await syncPlaylistContent(pl, undefined, { silent: Boolean(snap) });
           } catch {
@@ -1180,6 +1256,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     getCurrentProgram,
     getPlaylistName,
     getPlaylistColor,
+    formatClockTime,
+    parentalUnlocked,
+    unlockParental,
+    lockParental,
+    isAdultCategory,
     toast,
     showToast,
     dismissToast,
