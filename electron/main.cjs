@@ -3,6 +3,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { startProxyServer, fetchUrlBuffer } = require('../server/proxy.cjs');
 
+// Enable native hardware video decoding (VideoToolbox on macOS, D3D11VA/DXVA2 on Windows, VAAPI on Linux)
+app.commandLine.appendSwitch('ignore-gpu-blocklist');
+app.commandLine.appendSwitch('enable-gpu-rasterization');
+app.commandLine.appendSwitch('enable-zero-copy');
+app.commandLine.appendSwitch('enable-accelerated-video-decode');
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+
 let mainWindow = null;
 let proxyServer = null;
 let activeProxyPort = 4789;

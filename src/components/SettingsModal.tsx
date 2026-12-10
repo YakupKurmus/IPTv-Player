@@ -406,7 +406,7 @@ export const SettingsModal: React.FC = () => {
               </div>
 
               <div style={{ textAlign: 'center', fontSize: 11, color: 'var(--text-muted)', paddingTop: 4 }}>
-                Emsny-IpTv 1.0.0 (Electron &amp; Web)
+                Emsny-IpTv 1.2.0 (macOS · iOS · Windows · Android TV · Web)
               </div>
             </>
           )}
@@ -1323,12 +1323,16 @@ export const SettingsModal: React.FC = () => {
           )}
 
           {page === 'changelog' && (
-            <div className="settings-hint" style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-              <strong>Version 1.0.0 — Emsny-IpTv</strong>
-              <br />• Vollständige Desktop- (Electron) &amp; Web-App
-              <br />• Live-TV mit Kategorien &amp; TV-Programmführer (EPG)
-              <br />• Filme &amp; Serien (VOD) mit Detailansicht, Staffeln &amp; Episoden
-              <br />• M3U8, Xtream Codes, XMLTV EPG &amp; Multi-View (bis zu 4 Streams)
+            <div className="settings-hint" style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+              <strong>Version 1.2.0 — Emsny-IpTv</strong>
+              <br />• Lokale Playlist-Speicherung (IndexedDB) für sofortigen App-Start
+              <br />• Automatische regelmäßige Synchronisation (1 / 6 / 12 / 24 Std.)
+              <br />• Hardware-Video- &amp; Audio-Player (Android Media3, iOS AVPlayer, macOS/Windows GPU)
+              <br />• Android &amp; Android TV App mit 60-FPS-Fernbedienung &amp; Auto-Fit-Layout
+              <br />• Schnelleres Kanal-Puffern, M3U8/TS Auto-Fallback &amp; Apple Silicon Fix
+              <br /><br />
+              <strong>Version 1.0.0 — Erstveröffentlichung</strong>
+              <br />• Live-TV, TV-Programmführer (EPG), Filme &amp; Serien (VOD), Multi-View
             </div>
           )}
         </div>
