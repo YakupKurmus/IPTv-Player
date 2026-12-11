@@ -254,17 +254,17 @@ export function startFastWebStream(opts: StartWebStreamOptions): FastStreamSessi
       },
       {
         enableWorker: true,
-        enableStashBuffer: false,
-        stashInitialSize: 64,
+        enableStashBuffer: true,
+        stashInitialSize: 256,
         lazyLoad: false,
         deferLoadAfterSourceOpen: false,
         autoCleanupSourceBuffer: true,
-        autoCleanupMaxBackwardDuration: 8,
-        autoCleanupMinBackwardDuration: 4,
-        fixAudioTimestampGap: false,
+        autoCleanupMaxBackwardDuration: 18,
+        autoCleanupMinBackwardDuration: 8,
+        fixAudioTimestampGap: true,
         liveBufferLatencyChasing: isLive,
-        liveBufferLatencyMaxLatency: 1.6,
-        liveBufferLatencyMinRemain: 0.35,
+        liveBufferLatencyMaxLatency: 8.0,
+        liveBufferLatencyMinRemain: 2.5,
       }
     );
     tsPlayer.attachMediaElement(video);
@@ -276,32 +276,33 @@ export function startFastWebStream(opts: StartWebStreamOptions): FastStreamSessi
     video.play().catch(() => {});
   } else if (isHls && playerEngine === 'hlsjs' && Hls.isSupported()) {
     onEngineSelected('hlsjs');
-    const steadyTarget = Math.max(6, Math.min((bufferDurationSec || 3) * 3, 18));
-    let promotedToSteady = false;
+    const targetBufferSec = Math.max(12, Math.min((bufferDurationSec || 3) * 4, 24));
+    let rememberedWorking = false;
 
-    // Stage 1: Instant First-Frame Fast-Start Profile
+    // Stable real-world IPTV HLS configuration (avoids LL-HLS edge starvation & constant rebuffering)
     hls = new Hls({
       enableWorker: true,
-      lowLatencyMode: isLive,
+      lowLatencyMode: false,
       progressive: true,
       startFragPrefetch: true,
       testBandwidth: false,
-      initialLiveManifestSize: 1,
-      liveSyncDurationCount: 1,
-      liveMaxLatencyDurationCount: 4,
-      maxBufferLength: isLive ? 3 : 8,
-      maxMaxBufferLength: isLive ? 14 : 30,
-      maxBufferHole: 0.5,
-      backBufferLength: isLive ? 4 : 20,
-      manifestLoadingTimeOut: 7500,
-      manifestLoadingMaxRetry: 2,
-      manifestLoadingRetryDelay: 400,
-      levelLoadingTimeOut: 7500,
-      levelLoadingMaxRetry: 2,
-      fragLoadingTimeOut: 10000,
-      fragLoadingMaxRetry: 3,
-      fragLoadingRetryDelay: 350,
-      startLevel: 0, // Boot immediately on fastest segment, then auto-promote right after first frag
+      initialLiveManifestSize: 2,
+      liveSyncDurationCount: 3,
+      liveMaxLatencyDurationCount: 10,
+      maxBufferLength: isLive ? targetBufferSec : 25,
+      maxMaxBufferLength: isLive ? 45 : 60,
+      maxBufferHole: 0.8,
+      backBufferLength: isLive ? 10 : 30,
+      manifestLoadingTimeOut: 12000,
+      manifestLoadingMaxRetry: 4,
+      manifestLoadingRetryDelay: 600,
+      levelLoadingTimeOut: 12000,
+      levelLoadingMaxRetry: 4,
+      levelLoadingRetryDelay: 600,
+      fragLoadingTimeOut: 18000,
+      fragLoadingMaxRetry: 6,
+      fragLoadingRetryDelay: 500,
+      startLevel: -1,
     });
 
     hls.loadSource(plan.playbackUrl);
@@ -320,25 +321,28 @@ export function startFastWebStream(opts: StartWebStreamOptions): FastStreamSessi
       video.play().catch(() => {});
     });
 
-    // Stage 2: Right after the first fragment loads, expand steady buffer & unlock full Auto ABR (HD/4K)
     hls.on(Hls.Events.FRAG_LOADED, () => {
-      if (destroyed || promotedToSteady || !hls) return;
-      promotedToSteady = true;
-      hls.config.maxBufferLength = steadyTarget;
-      hls.nextLevel = -1;
+      if (destroyed || rememberedWorking) return;
+      rememberedWorking = true;
+      networkRecoveryCount = 0;
       rememberWorkingFormat(plan.rawUrl, 'm3u8');
     });
 
     hls.on(Hls.Events.ERROR, (_evt, data) => {
       if (!data.fatal || destroyed || !hls) return;
-      if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveryCount < 2) {
+      if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveryCount < 3) {
         mediaRecoveryCount++;
         hls.recoverMediaError();
         return;
       }
-      if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoveryCount < 1) {
+      if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoveryCount < 4) {
         networkRecoveryCount++;
-        hls.startLoad();
+        const delayMs = 450 * networkRecoveryCount;
+        window.setTimeout(() => {
+          if (!destroyed && hls) {
+            hls.startLoad();
+          }
+        }, delayMs);
         return;
       }
       onFatalError('HLS-Stream konnte nicht geladen werden. Wechsle das Format oder versuche es erneut.');
@@ -350,7 +354,7 @@ export function startFastWebStream(opts: StartWebStreamOptions): FastStreamSessi
     video.play().catch(() => {});
   }
 
-  // Micro-stall recovery watchdog: nudges playhead if playback freezes mid-stream
+  // Gentle stall recovery watchdog: only nudges playhead if playback truly freezes with buffered data ahead
   stallWatchdog = window.setInterval(() => {
     if (destroyed || video.paused || video.readyState < 2) {
       stuckTicks = 0;
@@ -359,13 +363,13 @@ export function startFastWebStream(opts: StartWebStreamOptions): FastStreamSessi
     const ct = video.currentTime;
     if (lastProgressTime >= 0 && Math.abs(ct - lastProgressTime) < 0.05) {
       stuckTicks++;
-      if (stuckTicks >= 3) {
+      if (stuckTicks >= 5) {
         stuckTicks = 0;
         if (video.buffered && video.buffered.length > 0) {
           const end = video.buffered.end(video.buffered.length - 1);
-          if (end - ct > 0.35) {
+          if (end - ct > 2.5) {
             try {
-              video.currentTime = Math.max(ct + 0.2, end - 0.3);
+              video.currentTime = Math.min(ct + 0.5, end - 1.5);
             } catch {
               // ignore
             }

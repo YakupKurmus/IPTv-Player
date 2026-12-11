@@ -56,7 +56,7 @@ import type {
 import { PlaylistBadgeIcon } from './MediaCards';
 import { PlaylistEditor } from './PlaylistEditor';
 
-const APP_VERSION = '1.5.3';
+const APP_VERSION = '1.5.4';
 
 type SettingsPage =
   | 'root'
@@ -2470,6 +2470,11 @@ export const SettingsModal: React.FC = () => {
                   className="settings-hint"
                   style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}
                 >
+                  <strong>Version 1.5.4 — Buffering- &amp; Stabilitäts-Update</strong>
+                  <br />• Android TV / Fire TV (Media3 ExoPlayer): Deutlich stabilere Puffergrößen, entspannteres Live-Window (6s statt 1,4s), längere HTTP-Timeouts (10s/18s) &amp; automatischer Reconnect bei Netzwerk-/Live-Window-Fehlern
+                  <br />• Web / Desktop / iOS: Stash-Buffer in mpegts.js aktiviert (256 KB), aggressives LL-HLS deaktiviert, größere Puffer &amp; mehr automatische Retries in hls.js
+                  <br />
+                  <br />
                   <strong>Version 1.5.3 — Apple TV Liquid Glass Design für alle Plattformen</strong>
                   <br />• Einheitliches Apple TV Liquid Glass Design &amp; Layout wieder auf allen Plattformen aktiv (Android TV / Fire TV, iOS, macOS, Windows, Linux &amp; Web)
                   <br />• Alle Performance-Fixes (O(1) EPG-Index, stabiler Hardware-Player ohne D-Pad-Fokusverlust, schnelle Fernbedienung) &amp; nahtlose In-Place-Updates bleiben erhalten

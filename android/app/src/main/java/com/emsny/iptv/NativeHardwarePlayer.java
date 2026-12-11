@@ -67,6 +67,8 @@ public class NativeHardwarePlayer {
     private PlayerView playerView;
     private WebView attachedWebView;
     private boolean active = false;
+    private boolean lastPlayIsLive = true;
+    private int autoReconnectAttempts = 0;
     private long playRequestedAtMs = 0L;
     private long measuredStartupMs = -1L;
 
@@ -212,41 +214,41 @@ public class NativeHardwarePlayer {
         int rebufMs;
         switch (configuredBufferPreset) {
             case "none":
-                minBufMs = isLive ? 600 : 1800;
-                maxBufMs = isLive ? 6000 : 18000;
-                playBufMs = isLive ? 150 : 250;
-                rebufMs = isLive ? 300 : 500;
+                minBufMs = isLive ? 1500 : 3000;
+                maxBufMs = isLive ? 12000 : 24000;
+                playBufMs = isLive ? 500 : 750;
+                rebufMs = isLive ? 1000 : 1500;
                 break;
             case "normal":
-                minBufMs = isLive ? 3000 : 6000;
-                maxBufMs = isLive ? 24000 : 45000;
-                playBufMs = isLive ? 600 : 800;
-                rebufMs = isLive ? 1200 : 1800;
+                minBufMs = isLive ? 8000 : 12000;
+                maxBufMs = isLive ? 45000 : 60000;
+                playBufMs = isLive ? 1800 : 2000;
+                rebufMs = isLive ? 3500 : 4000;
                 break;
             case "large":
-                minBufMs = isLive ? 6000 : 12000;
-                maxBufMs = isLive ? 40000 : 60000;
-                playBufMs = isLive ? 1500 : 2000;
-                rebufMs = isLive ? 2500 : 3500;
+                minBufMs = isLive ? 12000 : 18000;
+                maxBufMs = isLive ? 60000 : 80000;
+                playBufMs = isLive ? 2500 : 3000;
+                rebufMs = isLive ? 4500 : 5000;
                 break;
             case "very-large":
-                minBufMs = isLive ? 12000 : 20000;
-                maxBufMs = isLive ? 60000 : 90000;
-                playBufMs = isLive ? 2500 : 3500;
-                rebufMs = isLive ? 4000 : 5000;
+                minBufMs = isLive ? 18000 : 25000;
+                maxBufMs = isLive ? 90000 : 120000;
+                playBufMs = isLive ? 3500 : 4000;
+                rebufMs = isLive ? 6000 : 6500;
                 break;
             case "small":
             default:
-                minBufMs = isLive ? 1500 : 4000;
-                maxBufMs = isLive ? 14000 : 35000;
-                playBufMs = isLive ? 250 : 400;
-                rebufMs = isLive ? 600 : 1000;
+                minBufMs = isLive ? 5000 : 8000;
+                maxBufMs = isLive ? 30000 : 45000;
+                playBufMs = isLive ? 1200 : 1500;
+                rebufMs = isLive ? 2500 : 3000;
                 break;
         }
 
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
             .setBufferDurationsMs(minBufMs, maxBufMs, playBufMs, rebufMs)
-            .setBackBuffer(isLive ? 2000 : 8000, false)
+            .setBackBuffer(isLive ? 6000 : 15000, false)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build();
 
@@ -266,8 +268,11 @@ public class NativeHardwarePlayer {
         exo.addListener(new Player.Listener() {
             @Override
             public void onPlaybackStateChanged(int playbackState) {
-                if (playbackState == Player.STATE_READY && measuredStartupMs < 0 && playRequestedAtMs > 0) {
-                    measuredStartupMs = Math.max(0L, SystemClock.elapsedRealtime() - playRequestedAtMs);
+                if (playbackState == Player.STATE_READY) {
+                    autoReconnectAttempts = 0;
+                    if (measuredStartupMs < 0 && playRequestedAtMs > 0) {
+                        measuredStartupMs = Math.max(0L, SystemClock.elapsedRealtime() - playRequestedAtMs);
+                    }
                 }
                 emitStateEvent();
             }
@@ -300,6 +305,39 @@ public class NativeHardwarePlayer {
 
             @Override
             public void onPlayerError(@NonNull PlaybackException error) {
+                if (active && player != null) {
+                    int code = error.errorCode;
+                    // Silently jump back to the live edge if playback fell behind the live HLS window
+                    if (code == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                        player.seekToDefaultPosition();
+                        player.prepare();
+                        player.setPlayWhenReady(true);
+                        emitStateEvent();
+                        return;
+                    }
+                    // Auto-reconnect on transient network/IO hiccups before surfacing an error
+                    boolean isTransientNetwork =
+                        code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                        code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                        code == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                        code == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ||
+                        code == PlaybackException.ERROR_CODE_TIMEOUT;
+                    if (isTransientNetwork && autoReconnectAttempts < 3) {
+                        autoReconnectAttempts++;
+                        long delayMs = 650L * autoReconnectAttempts;
+                        mainHandler.postDelayed(() -> {
+                            if (active && player != null) {
+                                if (lastPlayIsLive) {
+                                    player.seekToDefaultPosition();
+                                }
+                                player.prepare();
+                                player.setPlayWhenReady(true);
+                                emitStateEvent();
+                            }
+                        }, delayMs);
+                        return;
+                    }
+                }
                 emitErrorEvent(error.getErrorCodeName() + ": " + (error.getMessage() != null ? error.getMessage() : "Stream-Fehler"));
             }
         });
@@ -337,18 +375,18 @@ public class NativeHardwarePlayer {
                     .setUserAgent(effectiveUa)
                     .setAllowCrossProtocolRedirects(true)
                     .setKeepPostFor302Redirects(true)
-                    .setConnectTimeoutMs(7000)
-                    .setReadTimeoutMs(10000);
+                    .setConnectTimeoutMs(10000)
+                    .setReadTimeoutMs(18000);
 
                 MediaItem.Builder itemBuilder = new MediaItem.Builder().setUri(Uri.parse(url));
                 if (isLive) {
                     itemBuilder.setLiveConfiguration(
                         new MediaItem.LiveConfiguration.Builder()
-                            .setTargetOffsetMs(1400)
-                            .setMinOffsetMs(400)
-                            .setMaxOffsetMs(4000)
-                            .setMinPlaybackSpeed(0.97f)
-                            .setMaxPlaybackSpeed(1.04f)
+                            .setTargetOffsetMs(6000)
+                            .setMinOffsetMs(2000)
+                            .setMaxOffsetMs(18000)
+                            .setMinPlaybackSpeed(0.98f)
+                            .setMaxPlaybackSpeed(1.02f)
                             .build()
                     );
                 }
@@ -367,6 +405,8 @@ public class NativeHardwarePlayer {
                 }
 
                 active = true;
+                lastPlayIsLive = isLive;
+                autoReconnectAttempts = 0;
                 playRequestedAtMs = SystemClock.elapsedRealtime();
                 measuredStartupMs = -1L;
                 videoWidth = 0;
