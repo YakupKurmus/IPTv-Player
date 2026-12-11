@@ -36,7 +36,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showFavoritesInSidebar: true,
   expandSectionsByDefault: true,
   theme: 'dark',
-  tvUiMode: 'auto',
+  tvUiMode: 'apple',
   accentColor: 'blue',
   fontSizeScale: 'normal',
   epgStyle: 'colorful',

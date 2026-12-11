@@ -9,7 +9,6 @@ import { MoviesView } from './components/MoviesView';
 import { FavoritesView } from './components/FavoritesView';
 import { EpgGuideView } from './components/EpgGuideView';
 import { RecordingsView } from './components/RecordingsView';
-import { TvWorkspace } from './components/TvWorkspace';
 import { DetailOverlay } from './components/DetailOverlay';
 import { VideoPlayer } from './components/VideoPlayer';
 import { MultiViewModal } from './components/MultiViewModal';
@@ -19,7 +18,7 @@ import { ToastBar } from './components/ToastBar';
 import { detectAndroidTv, useTvRemote } from './hooks/useTvRemote';
 
 const AppWorkspace: React.FC = () => {
-  const { route, activeModal, detailTarget, settings } = useApp();
+  const { route, activeModal, detailTarget } = useApp();
   const [detectedTv, setDetectedTv] = useState(() => detectAndroidTv());
 
   useTvRemote();
@@ -35,21 +34,14 @@ const AppWorkspace: React.FC = () => {
     return () => window.clearTimeout(t);
   }, []);
 
-  const useTvShell =
-    settings.tvUiMode === 'tv'
-      ? true
-      : settings.tvUiMode === 'apple'
-      ? false
-      : detectedTv;
-
   useEffect(() => {
-    document.body.classList.toggle('tv-ui-shell', useTvShell);
-    if (useTvShell) {
+    document.body.classList.remove('tv-ui-shell');
+    if (detectedTv) {
       document.body.classList.add('tv-mode');
-    } else if (!detectedTv) {
+    } else {
       document.body.classList.remove('tv-mode');
     }
-  }, [useTvShell, detectedTv]);
+  }, [detectedTv]);
 
   const renderMainView = () => {
     switch (route.view) {
@@ -93,16 +85,10 @@ const AppWorkspace: React.FC = () => {
 
   return (
     <div className="app-shell">
-      {useTvShell ? (
-        <TvWorkspace />
-      ) : (
-        <>
-          <Sidebar />
-          <MobileTopBar />
-          {renderMainView()}
-          <MobileTabBar />
-        </>
-      )}
+      <Sidebar />
+      <MobileTopBar />
+      {renderMainView()}
+      <MobileTabBar />
       {detailKey && <DetailOverlay key={detailKey} />}
       <VideoPlayer />
       <MultiViewModal />

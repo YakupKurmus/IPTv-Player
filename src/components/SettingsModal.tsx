@@ -56,7 +56,7 @@ import type {
 import { PlaylistBadgeIcon } from './MediaCards';
 import { PlaylistEditor } from './PlaylistEditor';
 
-const APP_VERSION = '1.5.2';
+const APP_VERSION = '1.5.3';
 
 type SettingsPage =
   | 'root'
@@ -975,30 +975,6 @@ export const SettingsModal: React.FC = () => {
               {/* ================= APPEARANCE / UI SETTINGS ================= */}
               {page === 'ui' && (
                 <>
-                  <div>
-                    <div className="settings-group-label">Oberflächen-Modus</div>
-                    <div className="settings-group">
-                      {(
-                        [
-                          { id: 'auto', label: 'Automatisch (TV-Guide auf Android TV)' },
-                          { id: 'tv', label: 'Android TV 3-Spalten-Modus (Immer)' },
-                          { id: 'apple', label: 'Apple TV Liquid Glass (Immer)' },
-                        ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          className="settings-row"
-                          onClick={() => updateSettings({ tvUiMode: opt.id })}
-                        >
-                          <span>{opt.label}</span>
-                          <span
-                            className={`radio-dot ${settings.tvUiMode === opt.id ? 'checked' : ''}`}
-                          />
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
                   <div>
                     <div className="settings-group-label">Thema</div>
                     <div className="settings-group">
@@ -2494,6 +2470,11 @@ export const SettingsModal: React.FC = () => {
                   className="settings-hint"
                   style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}
                 >
+                  <strong>Version 1.5.3 — Apple TV Liquid Glass Design für alle Plattformen</strong>
+                  <br />• Einheitliches Apple TV Liquid Glass Design &amp; Layout wieder auf allen Plattformen aktiv (Android TV / Fire TV, iOS, macOS, Windows, Linux &amp; Web)
+                  <br />• Alle Performance-Fixes (O(1) EPG-Index, stabiler Hardware-Player ohne D-Pad-Fokusverlust, schnelle Fernbedienung) &amp; nahtlose In-Place-Updates bleiben erhalten
+                  <br />
+                  <br />
                   <strong>Version 1.5.1 — Nahtlose Updates ohne Deinstallation (Fire TV &amp; Android)</strong>
                   <br />• Festes Release-Signaturzertifikat (Keystore): Ab v1.5.1 lassen sich alle neuen Updates direkt über die bestehende App installieren — Playlists, Favoriten &amp; Einstellungen bleiben erhalten
                   <br />• Eingebauter 1-Klick-Updater in Einstellungen → Nach App-Update suchen (lädt &amp; startet die neue APK direkt auf Fire TV / Android TV)
