@@ -31,7 +31,11 @@ android {
         release {
             minifyEnabled false
             def ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
-            signingConfig (ksPath != null && !ksPath.trim().isEmpty()) ? signingConfigs.release : signingConfigs.debug
+            if (ksPath != null && !ksPath.trim().isEmpty()) {
+                signingConfig = signingConfigs.release
+            } else {
+                signingConfig = signingConfigs.debug
+            }
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
     }
