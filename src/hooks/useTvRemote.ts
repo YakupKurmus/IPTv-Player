@@ -188,6 +188,8 @@ export function useTvRemote(): void {
   const lastRepeatAtRef = useRef<number>(0);
   const lastMainFocusRef = useRef<HTMLElement | null>(null);
   const lastSidebarFocusRef = useRef<HTMLElement | null>(null);
+  const lastBeforeOverlayRef = useRef<HTMLElement | null>(null);
+  const hadOverlayRef = useRef<boolean>(false);
 
   // Enable tv-mode class on Android TV immediately
   useEffect(() => {
@@ -201,8 +203,17 @@ export function useTvRemote(): void {
     return () => window.clearTimeout(t);
   }, []);
 
-  // Auto-focus first logical element whenever modal, detail overlay, or route changes in TV mode
+  // Save/restore exact focused card across modals, detail overlays, and video playback
   useEffect(() => {
+    const hasOverlay = Boolean(activeModal || detailTarget || activePlayback);
+    if (hasOverlay && !hadOverlayRef.current) {
+      const cur = document.activeElement as HTMLElement | null;
+      if (cur && (cur.closest('.main-content') || cur.closest('.sidebar'))) {
+        lastBeforeOverlayRef.current = cur;
+      }
+    }
+    hadOverlayRef.current = hasOverlay;
+
     if (!document.body.classList.contains('tv-mode')) return;
     if (activePlayback) return;
 
@@ -212,9 +223,17 @@ export function useTvRemote(): void {
       if (active && root.contains(active) && isElementVisibleFast(active)) {
         return;
       }
+      // Restore previously focused card/button when returning from an overlay
+      if (root === document.body) {
+        const saved = lastBeforeOverlayRef.current;
+        if (saved && document.body.contains(saved) && isElementVisibleFast(saved)) {
+          focusTvElement(saved);
+          return;
+        }
+      }
       const preferred =
         root.querySelector<HTMLElement>(
-          '.modal-sheet button:not([disabled]), .detail-overlay .detail-play-pill, .detail-overlay button:not([disabled]), .main-content button:not([disabled]), .nav-item.active'
+          '.modal-sheet button:not([disabled]), .detail-overlay .detail-play-pill, .detail-overlay button:not([disabled]), .main-content [data-tv-initial="true"], .main-content button:not([disabled]), .nav-item.active'
         ) || root.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
       if (preferred && isElementVisibleFast(preferred)) {
         focusTvElement(preferred);
@@ -238,6 +257,22 @@ export function useTvRemote(): void {
       if (detailTarget) {
         closeDetail();
         return true;
+      }
+      // Native Android TV feel: pressing Back inside main content returns focus to the Sidebar first
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl && activeEl.closest('.main-content')) {
+        const target =
+          (lastSidebarFocusRef.current &&
+            document.body.contains(lastSidebarFocusRef.current) &&
+            isElementVisibleFast(lastSidebarFocusRef.current)
+            ? lastSidebarFocusRef.current
+            : null) ||
+          document.querySelector<HTMLElement>('.sidebar .nav-item.active') ||
+          document.querySelector<HTMLElement>('.sidebar .nav-item');
+        if (target) {
+          focusTvElement(target);
+          return true;
+        }
       }
       if (route.view !== 'start') {
         setRoute({ view: 'start' });
@@ -280,7 +315,7 @@ export function useTvRemote(): void {
       // Smooth key-repeat pacing when holding down D-Pad button on TV remote
       if (isArrow && e.repeat) {
         const now = performance.now();
-        if (now - lastRepeatAtRef.current < 75) {
+        if (now - lastRepeatAtRef.current < 65) {
           e.preventDefault();
           return;
         }
@@ -330,8 +365,9 @@ export function useTvRemote(): void {
 
       if (!activeEl || !curRect) {
         const initial =
-          root.querySelector<HTMLElement>('#player-play-pause-btn, .nav-item.active, .channel-drawer-item.active') ||
-          root.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+          root.querySelector<HTMLElement>(
+            '#player-play-pause-btn, [data-tv-initial="true"], .nav-item.active, .channel-drawer-item.active'
+          ) || root.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
         if (initial) focusTvElement(initial);
         return;
       }
@@ -353,6 +389,11 @@ export function useTvRemote(): void {
             focusTvElement(lastMainFocusRef.current);
             return;
           }
+          const initialMain = main.querySelector<HTMLElement>('[data-tv-initial="true"]');
+          if (initialMain && isElementVisibleFast(initialMain)) {
+            focusTvElement(initialMain);
+            return;
+          }
           const mainCandidates = collectNearbyCandidates(main, null);
           if (mainCandidates.length > 0) {
             const firstMain = findNextSpatialElement(curRect, mainCandidates, 'ArrowRight') || mainCandidates[0].el;
@@ -362,19 +403,22 @@ export function useTvRemote(): void {
         }
       }
 
-      // Stay cleanly inside vertical column panels on ArrowUp/ArrowDown so TV remote scrolling never drifts sideways
+      // Stay cleanly inside vertical column panels on ArrowUp/ArrowDown,
+      // and lock ArrowLeft/ArrowRight inside horizontal carousels & quick-access tile rows
       const lockedColumn =
         root === document.body && (key === 'ArrowUp' || key === 'ArrowDown')
-          ? activeEl.closest<HTMLElement>('.sidebar, .tvm-rail, .tvm-groups-col')
+          ? activeEl.closest<HTMLElement>('.sidebar')
           : null;
-      const searchRoot = lockedColumn || root;
+      const lockedRow =
+        root === document.body && (key === 'ArrowLeft' || key === 'ArrowRight')
+          ? activeEl.closest<HTMLElement>('.h-scroll-row, .tv-quick-grid')
+          : null;
+      const searchRoot = lockedColumn || lockedRow || root;
 
       const candidates = collectNearbyCandidates(searchRoot, activeEl);
-      if (candidates.length === 0) return;
+      let next = candidates.length > 0 ? findNextSpatialElement(curRect, candidates, key) : null;
 
-      let next = findNextSpatialElement(curRect, candidates, key);
-
-      // Leftmost edge of Main Content -> return to last focused Sidebar item smoothly
+      // Leftmost edge of Main Content (or horizontal row) -> return to last focused Sidebar item smoothly
       if (!next && root === document.body && key === 'ArrowLeft' && activeEl.closest('.main-content')) {
         const saved = lastSidebarFocusRef.current;
         if (saved && document.body.contains(saved) && isElementVisibleFast(saved)) {

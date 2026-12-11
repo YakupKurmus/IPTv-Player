@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Columns2, Search, X } from 'lucide-react';
+import { Clapperboard, Columns2, Film, Heart, LayoutGrid, Search, Settings, Tv, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { CompactEpgPreview, ContinueWatchingCard, PosterCard } from './MediaCards';
 
@@ -12,6 +12,7 @@ export const StartView: React.FC = () => {
     continueWatching,
     settings,
     setRoute,
+    setActiveModal,
     playChannel,
     openMovieDetail,
     openSeriesDetail,
@@ -91,6 +92,74 @@ export const StartView: React.FC = () => {
             <X size={12} />
           </button>
         )}
+      </div>
+
+      <div className="tv-quick-grid" aria-label="Schnellzugriff">
+        <button
+          data-tv-initial="true"
+          className="tv-quick-tile"
+          onClick={() =>
+            defaultPlaylistId
+              ? setRoute({ view: 'playlist-live', playlistId: defaultPlaylistId })
+              : setRoute({ view: 'epg' })
+          }
+        >
+          <span className="tv-quick-icon blue"><Tv size={20} /></span>
+          <span className="tv-quick-meta">
+            <strong>Live TV</strong>
+            <small>{channels.length} Sender</small>
+          </span>
+        </button>
+
+        <button className="tv-quick-tile" onClick={() => setRoute({ view: 'epg' })}>
+          <span className="tv-quick-icon cyan"><LayoutGrid size={20} /></span>
+          <span className="tv-quick-meta">
+            <strong>TV-Führer</strong>
+            <small>EPG-Übersicht</small>
+          </span>
+        </button>
+
+        {defaultPlaylistId && (
+          <button
+            className="tv-quick-tile"
+            onClick={() => setRoute({ view: 'playlist-movies', playlistId: defaultPlaylistId })}
+          >
+            <span className="tv-quick-icon purple"><Film size={20} /></span>
+            <span className="tv-quick-meta">
+              <strong>Filme</strong>
+              <small>{movies.length} Titel</small>
+            </span>
+          </button>
+        )}
+
+        {defaultPlaylistId && (
+          <button
+            className="tv-quick-tile"
+            onClick={() => setRoute({ view: 'playlist-series', playlistId: defaultPlaylistId })}
+          >
+            <span className="tv-quick-icon amber"><Clapperboard size={20} /></span>
+            <span className="tv-quick-meta">
+              <strong>Serien</strong>
+              <small>{series.length} Serien</small>
+            </span>
+          </button>
+        )}
+
+        <button className="tv-quick-tile" onClick={() => setRoute({ view: 'favorites' })}>
+          <span className="tv-quick-icon pink"><Heart size={20} /></span>
+          <span className="tv-quick-meta">
+            <strong>Favoriten</strong>
+            <small>{favorites.size} gespeichert</small>
+          </span>
+        </button>
+
+        <button className="tv-quick-tile" onClick={() => setActiveModal({ type: 'settings' })}>
+          <span className="tv-quick-icon slate"><Settings size={20} /></span>
+          <span className="tv-quick-meta">
+            <strong>Einstellungen</strong>
+            <small>App &amp; Playlists</small>
+          </span>
+        </button>
       </div>
 
       {searchResults ? (

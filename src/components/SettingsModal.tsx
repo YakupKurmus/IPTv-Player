@@ -56,7 +56,7 @@ import type {
 import { PlaylistBadgeIcon } from './MediaCards';
 import { PlaylistEditor } from './PlaylistEditor';
 
-const APP_VERSION = '1.5.4';
+const APP_VERSION = '1.5.5';
 
 type SettingsPage =
   | 'root'
@@ -2470,6 +2470,12 @@ export const SettingsModal: React.FC = () => {
                   className="settings-hint"
                   style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}
                 >
+                  <strong>Version 1.5.5 — Android TV Fernbedienungs- &amp; Dashboard-Upgrade</strong>
+                  <br />• Neues Apple-TV-Schnellzugriff-Dashboard auf Android TV / Fire TV (Live TV, TV-Führer, Filme, Serien, Favoriten &amp; Einstellungen per 1× OK erreichbar)
+                  <br />• Natives D-Pad-Gefühl: Fokus startet direkt auf *Live TV* (kein ungewollter Tastatur-Pop-up in der Suche), exaktes Fokus-Gedächtnis nach Player/Einstellungen/Detail-Overlay, Zeilen-Lock in Karussells &amp; *Zurück* springt zuerst sauber in die Seitenleiste
+                  <br />• Butterweiche 10-Foot-Fokus-Skalierung ohne abgeschnittene Ränder
+                  <br />
+                  <br />
                   <strong>Version 1.5.4 — Buffering- &amp; Stabilitäts-Update</strong>
                   <br />• Android TV / Fire TV (Media3 ExoPlayer): Deutlich stabilere Puffergrößen, entspannteres Live-Window (6s statt 1,4s), längere HTTP-Timeouts (10s/18s) &amp; automatischer Reconnect bei Netzwerk-/Live-Window-Fehlern
                   <br />• Web / Desktop / iOS: Stash-Buffer in mpegts.js aktiviert (256 KB), aggressives LL-HLS deaktiviert, größere Puffer &amp; mehr automatische Retries in hls.js
