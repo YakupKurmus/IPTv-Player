@@ -68,15 +68,14 @@ function collectNearbyCandidates(root: HTMLElement, current: HTMLElement | null)
   const vw = window.innerWidth || 1280;
   const vh = window.innerHeight || 720;
   const marginX = 480;
-  const marginY = 420;
+  const marginY = 480;
 
   const nodes = root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
   const out: Candidate[] = [];
-  const maxNodes = Math.min(nodes.length, 450);
 
-  for (let i = 0; i < maxNodes; i++) {
+  for (let i = 0; i < nodes.length; i++) {
     const el = nodes[i];
-    if (el === current || el.hidden || el.offsetParent === null) continue;
+    if (el === current || el.hidden) continue;
     const rect = isElementVisibleFast(el);
     if (!rect) continue;
     if (
@@ -163,14 +162,21 @@ function focusTvElement(el: HTMLElement): void {
   const hRow = el.closest<HTMLElement>('.h-scroll-row');
   if (hRow) {
     const targetLeft = el.offsetLeft - (hRow.clientWidth - el.offsetWidth) / 2;
-    hRow.scrollLeft = Math.max(0, targetLeft);
+    const clampedLeft = Math.max(0, targetLeft);
+    if (Math.abs(hRow.scrollLeft - clampedLeft) > 8) {
+      hRow.scrollLeft = clampedLeft;
+    }
   }
 
-  // Keep element comfortably visible vertically without jarring jumps
-  try {
-    el.scrollIntoView({ behavior: 'auto', block: 'center', inline: 'nearest' });
-  } catch {
-    el.scrollIntoView(false);
+  // Only scroll vertically if the element is actually near or outside the visible safe zone
+  const rect = el.getBoundingClientRect();
+  const vh = window.innerHeight || 720;
+  if (rect.top < 56 || rect.bottom > vh - 56) {
+    try {
+      el.scrollIntoView({ behavior: 'auto', block: 'nearest', inline: 'nearest' });
+    } catch {
+      el.scrollIntoView(false);
+    }
   }
 }
 
@@ -315,7 +321,7 @@ export function useTvRemote(): void {
       // Smooth key-repeat pacing when holding down D-Pad button on TV remote
       if (isArrow && e.repeat) {
         const now = performance.now();
-        if (now - lastRepeatAtRef.current < 65) {
+        if (now - lastRepeatAtRef.current < 105) {
           e.preventDefault();
           return;
         }

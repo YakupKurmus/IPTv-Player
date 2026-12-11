@@ -2,7 +2,7 @@
   "name": "emsny-iptv",
   "productName": "Emsny-IpTv",
   "private": true,
-  "version": "1.5.5",
+  "version": "1.5.6",
   "description": "Emsny-IpTv — Moderner IPTV-Player für iPhone, Android TV, macOS, Windows & Web mit Hardware-Player, Live-TV, EPG, Filme, Serien und Multi-View",
   "type": "module",
   "main": "electron/main.cjs",

@@ -416,28 +416,31 @@ export async function loadXtreamPlaylist(
     );
   }
 
-  // Step 2: Fetch in gentle pairs (max 2 concurrent) so strict 1-connection IPTV panels don't rate-limit!
-  const [liveCatsText, liveStreamsText] = await Promise.all([
-    fetchViaProxy(api('get_live_categories'), userAgent).catch(() => '[]'),
-    fetchViaProxy(api('get_live_streams'), userAgent).catch(() => '[]'),
-  ]);
+  // Step 2: Fetch sequentially with retry so strict 1-connection IPTV panels never rate-limit or drop data!
+  const fetchXtreamArray = async <T,>(action: string, retries = 2): Promise<T[]> => {
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        const text = await fetchViaProxy(api(action), userAgent);
+        const parsed = safeArray<T>(text);
+        if (parsed.length > 0 || text.trim() === '[]') {
+          return parsed;
+        }
+      } catch {
+        // retry below
+      }
+      if (attempt < retries) {
+        await new Promise((r) => window.setTimeout(r, 250 * (attempt + 1)));
+      }
+    }
+    return [];
+  };
 
-  const [vodCatsText, vodStreamsText] = await Promise.all([
-    fetchViaProxy(api('get_vod_categories'), userAgent).catch(() => '[]'),
-    fetchViaProxy(api('get_vod_streams'), userAgent).catch(() => '[]'),
-  ]);
-
-  const [seriesCatsText, seriesText] = await Promise.all([
-    fetchViaProxy(api('get_series_categories'), userAgent).catch(() => '[]'),
-    fetchViaProxy(api('get_series'), userAgent).catch(() => '[]'),
-  ]);
-
-  const liveCats = safeArray<XtreamCategory>(liveCatsText);
-  const liveRaw = safeArray<XtreamLiveStream>(liveStreamsText);
-  const vodCats = safeArray<XtreamCategory>(vodCatsText);
-  const vodRaw = safeArray<XtreamVodStream>(vodStreamsText);
-  const seriesCats = safeArray<XtreamCategory>(seriesCatsText);
-  const seriesRaw = safeArray<XtreamSeriesRaw>(seriesText);
+  const liveCats = await fetchXtreamArray<XtreamCategory>('get_live_categories', 2);
+  const liveRaw = await fetchXtreamArray<XtreamLiveStream>('get_live_streams', 2);
+  const vodCats = await fetchXtreamArray<XtreamCategory>('get_vod_categories', 1);
+  const vodRaw = await fetchXtreamArray<XtreamVodStream>('get_vod_streams', 2);
+  const seriesCats = await fetchXtreamArray<XtreamCategory>('get_series_categories', 1);
+  const seriesRaw = await fetchXtreamArray<XtreamSeriesRaw>('get_series', 2);
 
   // Fallback to get.php if player_api.php authenticated but returned 0 streams
   if (liveRaw.length === 0 && vodRaw.length === 0 && seriesRaw.length === 0) {
@@ -479,7 +482,7 @@ export async function loadXtreamPlaylist(
     containerExt: liveExt,
   }));
 
-  const movies: MovieItem[] = vodRaw.slice(0, 4000).map((m) => {
+  const movies: MovieItem[] = vodRaw.map((m) => {
     const ext = m.container_extension || 'mp4';
     const safeTitle = m.name || `Film ${m.stream_id}`;
     const yearMatch = safeTitle.match(/\((\d{4})\)/);
@@ -502,7 +505,7 @@ export async function loadXtreamPlaylist(
     };
   });
 
-  const series: SeriesItem[] = seriesRaw.slice(0, 3000).map((s) => {
+  const series: SeriesItem[] = seriesRaw.map((s) => {
     const safeTitle = s.name || `Serie ${s.series_id}`;
     return {
       id: `xt-ser-${playlist.id}-${s.series_id}`,

@@ -702,18 +702,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           series: parsed.series.length,
         };
 
-        setChannels((prev) => [
-          ...prev.filter((c) => c.playlistId !== playlist.id),
-          ...parsed.channels,
-        ]);
-        setMovies((prev) => [
-          ...prev.filter((m) => m.playlistId !== playlist.id),
-          ...parsed.movies,
-        ]);
-        setSeries((prev) => [
-          ...prev.filter((s) => s.playlistId !== playlist.id),
-          ...parsed.series,
-        ]);
+        setChannels((prev) => {
+          const existingForPl = prev.filter((c) => c.playlistId === playlist.id);
+          const others = prev.filter((c) => c.playlistId !== playlist.id);
+          if (parsed.channels.length === 0 && existingForPl.length > 0 && !rawM3uText) {
+            return [...others, ...existingForPl];
+          }
+          return [...others, ...parsed.channels];
+        });
+        setMovies((prev) => {
+          const existingForPl = prev.filter((m) => m.playlistId === playlist.id);
+          const others = prev.filter((m) => m.playlistId !== playlist.id);
+          if (parsed.movies.length === 0 && existingForPl.length > 0 && !rawM3uText) {
+            return [...others, ...existingForPl];
+          }
+          return [...others, ...parsed.movies];
+        });
+        setSeries((prev) => {
+          const existingForPl = prev.filter((s) => s.playlistId === playlist.id);
+          const others = prev.filter((s) => s.playlistId !== playlist.id);
+          if (parsed.series.length === 0 && existingForPl.length > 0 && !rawM3uText) {
+            return [...others, ...existingForPl];
+          }
+          return [...others, ...parsed.series];
+        });
 
         setPlaylists((prev) =>
           prev.map((p) =>

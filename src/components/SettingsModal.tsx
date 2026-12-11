@@ -56,7 +56,7 @@ import type {
 import { PlaylistBadgeIcon } from './MediaCards';
 import { PlaylistEditor } from './PlaylistEditor';
 
-const APP_VERSION = '1.5.5';
+const APP_VERSION = '1.5.6';
 
 type SettingsPage =
   | 'root'
@@ -2470,6 +2470,12 @@ export const SettingsModal: React.FC = () => {
                   className="settings-hint"
                   style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}
                 >
+                  <strong>Version 1.5.6 — Vollständige Playlist-Sync &amp; Android TV Freeze-Fix</strong>
+                  <br />• Playlist-Sync lädt jetzt ALLE Filme &amp; Serien (4.000/3.000-Limit entfernt) und fragt Xtream-APIs sequenziell mit Retry ab, damit keine Kanäle oder Medien mehr fehlen
+                  <br />• Schutz vor Teil-Löschung: Bei einem kurzzeitigen Serverfehler bleiben vorhandene Sender/Filme/Serien erhalten
+                  <br />• Android TV / Fire TV Freeze behoben: Kein `offsetParent`-Layout-Thrashing, kein `450`-Limit, GPU-freundlicher Fokus-Rahmen ohne `box-shadow`/`will-change`-Überlast &amp; flüssiges `105ms` D-Pad-Repeat
+                  <br />
+                  <br />
                   <strong>Version 1.5.5 — Android TV Fernbedienungs- &amp; Dashboard-Upgrade</strong>
                   <br />• Neues Apple-TV-Schnellzugriff-Dashboard auf Android TV / Fire TV (Live TV, TV-Führer, Filme, Serien, Favoriten &amp; Einstellungen per 1× OK erreichbar)
                   <br />• Natives D-Pad-Gefühl: Fokus startet direkt auf *Live TV* (kein ungewollter Tastatur-Pop-up in der Suche), exaktes Fokus-Gedächtnis nach Player/Einstellungen/Detail-Overlay, Zeilen-Lock in Karussells &amp; *Zurück* springt zuerst sauber in die Seitenleiste

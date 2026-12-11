@@ -3334,14 +3334,14 @@ body.tv-mode input:focus,
 body.tv-mode select:focus {
   outline: 3px solid #ffffff !important;
   outline-offset: 2px;
-  box-shadow: 0 0 0 6px rgba(10, 132, 255, 0.58) !important;
+  box-shadow: none !important;
   position: relative;
   z-index: 8;
 }
 
 body.tv-mode .nav-item:focus,
 body.tv-mode .sidebar-profile-btn:focus {
-  background: rgba(10, 132, 255, 0.26) !important;
+  background: rgba(10, 132, 255, 0.28) !important;
   color: #ffffff !important;
 }
 
@@ -3365,15 +3365,14 @@ body.tv-mode .poster-card,
 body.tv-mode .cw-card,
 body.tv-mode .category-card,
 body.tv-mode .tv-quick-tile {
-  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background 0.14s ease;
-  will-change: transform;
+  transition: transform 0.12s ease-out, background 0.12s ease-out;
 }
 
 body.tv-mode .poster-card:focus,
 body.tv-mode .cw-card:focus,
 body.tv-mode .category-card:focus,
 body.tv-mode .tv-quick-tile:focus {
-  transform: scale(1.04);
+  transform: scale(1.03);
   z-index: 12;
 }
 
