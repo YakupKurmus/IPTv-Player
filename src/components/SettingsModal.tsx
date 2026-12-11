@@ -56,7 +56,7 @@ import type {
 import { PlaylistBadgeIcon } from './MediaCards';
 import { PlaylistEditor } from './PlaylistEditor';
 
-const APP_VERSION = '1.5.1';
+const APP_VERSION = '1.5.2';
 
 type SettingsPage =
   | 'root'

@@ -70,6 +70,7 @@ export const TvWorkspace: React.FC = () => {
   const [previewChannelId, setPreviewChannelId] = useState<string | null>(null);
   const [previewMuted, setPreviewMuted] = useState(false);
   const [previewReady, setPreviewReady] = useState(false);
+  const [visibleRowLimit, setVisibleRowLimit] = useState(80);
   const [clockText, setClockText] = useState(() => formatClockTime());
 
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -78,12 +79,23 @@ export const TvWorkspace: React.FC = () => {
 
   const useAndroidHwPlayer = hasAndroidHardwarePlayer();
 
+  // Reset rendered row limit when switching groups for instant 60fps scrolling on Fire TV
+  useEffect(() => {
+    setVisibleRowLimit(80);
+  }, [selectedGroup]);
+
   // Keep live TV clock ticking every 20s
   useEffect(() => {
     setClockText(formatClockTime());
     const id = window.setInterval(() => setClockText(formatClockTime()), 20000);
     return () => window.clearInterval(id);
   }, [formatClockTime]);
+
+  const playlistNameMap = useMemo(() => {
+    const m = new Map<string, string>();
+    playlists.forEach((p) => m.set(p.id, p.name));
+    return m;
+  }, [playlists]);
 
   // Filter & sort channels respecting Parental Control + Channel Sorting settings
   const visibleChannels = useMemo(() => {
@@ -112,43 +124,45 @@ export const TvWorkspace: React.FC = () => {
     const recentIds = new Set(
       continueWatching.filter((w) => w.itemType === 'live').map((w) => w.itemId)
     );
-    const items: Array<{ id: string; label: string; count: number; badge?: string }> = [
-      { id: '__all__', label: 'Alle Kanäle', count: visibleChannels.length },
-      {
-        id: '__favorites__',
-        label: 'Favoriten',
-        count: visibleChannels.filter((c) => favorites.has(c.id)).length,
-      },
-      {
-        id: '__recent__',
-        label: 'Kürzlich',
-        count: visibleChannels.filter((c) => recentIds.has(c.id)).length,
-      },
-    ];
-
+    let favCount = 0;
+    let recentCount = 0;
     const catMap = new Map<string, { label: string; count: number; plName: string }>();
-    visibleChannels.forEach((ch) => {
+    const showBadge = playlists.length > 1;
+
+    for (let i = 0; i < visibleChannels.length; i++) {
+      const ch = visibleChannels[i];
+      if (favorites.has(ch.id)) favCount += 1;
+      if (recentIds.has(ch.id)) recentCount += 1;
       const key = `${ch.playlistId}::${ch.category}`;
       const existing = catMap.get(key);
       if (existing) {
         existing.count += 1;
       } else {
-        const plName = playlists.find((p) => p.id === ch.playlistId)?.name || '';
-        catMap.set(key, { label: ch.category, count: 1, plName });
+        catMap.set(key, {
+          label: ch.category,
+          count: 1,
+          plName: showBadge ? (playlistNameMap.get(ch.playlistId) || '') : '',
+        });
       }
-    });
+    }
+
+    const items: Array<{ id: string; label: string; count: number; badge?: string }> = [
+      { id: '__all__', label: 'Alle Kanäle', count: visibleChannels.length },
+      { id: '__favorites__', label: 'Favoriten', count: favCount },
+      { id: '__recent__', label: 'Kürzlich', count: recentCount },
+    ];
 
     catMap.forEach((info, key) => {
       items.push({
         id: key,
         label: info.label,
         count: info.count,
-        badge: playlists.length > 1 ? info.plName : undefined,
+        badge: showBadge ? info.plName : undefined,
       });
     });
 
     return items;
-  }, [visibleChannels, favorites, continueWatching, playlists]);
+  }, [visibleChannels, favorites, continueWatching, playlists.length, playlistNameMap]);
 
   const groupChannels = useMemo(() => {
     if (selectedGroup === '__all__') return visibleChannels;
@@ -220,9 +234,24 @@ export const TvWorkspace: React.FC = () => {
     }
   }, [useAndroidHwPlayer]);
 
+  const previewChannelUrl = previewChannel?.streamUrl || '';
+  const previewMutedRef = useRef(previewMuted);
+  previewMutedRef.current = previewMuted;
+
   // Run Live Video Preview in Top-Right Preview Box (Android Hardware ExoPlayer OR Fast Web Engine)
   useEffect(() => {
+    let cancelled = false;
+    let startTimer: number | null = null;
+    let rectTimer: number | null = null;
+    let onResize: (() => void) | null = null;
+    let onNativeEvt: ((evt: Event) => void) | null = null;
+
     const cleanupPreview = () => {
+      cancelled = true;
+      if (startTimer) window.clearTimeout(startTimer);
+      if (rectTimer) window.clearTimeout(rectTimer);
+      if (onResize) window.removeEventListener('resize', onResize);
+      if (onNativeEvt) window.removeEventListener('emsny-native-player', onNativeEvt);
       if (previewSessionRef.current) {
         previewSessionRef.current.destroy();
         previewSessionRef.current = null;
@@ -240,82 +269,79 @@ export const TvWorkspace: React.FC = () => {
       }
     };
 
-    if (!shouldRunPreview || !previewChannel) {
+    if (!shouldRunPreview || !previewChannelUrl) {
       cleanupPreview();
       return cleanupPreview;
     }
 
     setPreviewReady(false);
-    const plan = resolveFastStreamPlan({
-      rawUrl: previewChannel.streamUrl,
-      isLive: true,
-      formatOverride: 'auto',
-      preferredLiveFormat: settings.preferredLiveFormat,
-      userAgent: settings.userAgent,
-    });
 
-    if (useAndroidHwPlayer && window.emsnyAndroid?.playNative) {
-      document.documentElement.classList.add('tv-preview-native');
-      document.body.classList.add('tv-preview-native');
+    // Debounce 320ms so cold-boot & rapid channel browsing never freeze Fire TV UI thread
+    startTimer = window.setTimeout(() => {
+      if (cancelled) return;
+      const plan = resolveFastStreamPlan({
+        rawUrl: previewChannelUrl,
+        isLive: true,
+        formatOverride: 'auto',
+        preferredLiveFormat: settings.preferredLiveFormat,
+        userAgent: settings.userAgent,
+      });
 
-      window.emsnyAndroid.configureNativePlayer?.(
-        settings.bufferPreset || 'small',
-        Boolean(settings.tunneledPlayback),
-        settings.videoDecoder === 'software',
-        'fill'
-      );
-      syncNativePreviewRect();
-      window.emsnyAndroid.playNative(
-        plan.rawUrl,
-        settings.userAgent || 'VLC/3.0.18 LibVLC/3.0.18',
-        true,
-        0,
-        true
-      );
-      window.emsnyAndroid.setNativeVolume?.(previewMuted ? 0 : 1);
+      if (useAndroidHwPlayer && window.emsnyAndroid?.playNative) {
+        document.documentElement.classList.add('tv-preview-native');
+        document.body.classList.add('tv-preview-native');
 
-      const onResize = () => syncNativePreviewRect();
-      const onNativeEvt = (evt: Event) => {
-        const d = (evt as CustomEvent<{ isBuffering?: boolean; isPlaying?: boolean }>).detail;
-        if (d && (!d.isBuffering || d.isPlaying)) {
-          setPreviewReady(true);
-          syncNativePreviewRect();
-        }
-      };
-      window.addEventListener('resize', onResize);
-      window.addEventListener('emsny-native-player', onNativeEvt);
-      const t = window.setTimeout(syncNativePreviewRect, 220);
+        window.emsnyAndroid.configureNativePlayer?.(
+          settings.bufferPreset || 'small',
+          Boolean(settings.tunneledPlayback),
+          settings.videoDecoder === 'software',
+          'fill'
+        );
+        syncNativePreviewRect();
+        window.emsnyAndroid.playNative(
+          plan.rawUrl,
+          settings.userAgent || 'VLC/3.0.18 LibVLC/3.0.18',
+          true,
+          0,
+          true
+        );
+        window.emsnyAndroid.setNativeVolume?.(previewMutedRef.current ? 0 : 1);
 
-      return () => {
-        window.clearTimeout(t);
-        window.removeEventListener('resize', onResize);
-        window.removeEventListener('emsny-native-player', onNativeEvt);
-        cleanupPreview();
-      };
-    }
+        onResize = () => syncNativePreviewRect();
+        onNativeEvt = (evt: Event) => {
+          const d = (evt as CustomEvent<{ isBuffering?: boolean; isPlaying?: boolean }>).detail;
+          if (d && (!d.isBuffering || d.isPlaying)) {
+            setPreviewReady((prev) => (prev ? prev : true));
+          }
+        };
+        window.addEventListener('resize', onResize);
+        window.addEventListener('emsny-native-player', onNativeEvt);
+        rectTimer = window.setTimeout(syncNativePreviewRect, 250);
+        return;
+      }
 
-    const video = previewVideoRef.current;
-    if (!video) return cleanupPreview;
+      const video = previewVideoRef.current;
+      if (!video) return;
 
-    const session = startFastWebStream({
-      video,
-      plan,
-      isLive: true,
-      bufferDurationSec: 2,
-      playerEngine: settings.playerEngine,
-      onQualityLevels: () => {},
-      onEngineSelected: () => {},
-      onFatalError: () => {},
-    });
-    previewSessionRef.current = session;
+      const session = startFastWebStream({
+        video,
+        plan,
+        isLive: true,
+        bufferDurationSec: 2,
+        playerEngine: settings.playerEngine,
+        onQualityLevels: () => {},
+        onEngineSelected: () => {},
+        onFatalError: () => {},
+      });
+      previewSessionRef.current = session;
+    }, 320);
 
     return cleanupPreview;
   }, [
     shouldRunPreview,
-    previewChannel,
+    previewChannelUrl,
     useAndroidHwPlayer,
     activePlayback,
-    previewMuted,
     settings.preferredLiveFormat,
     settings.userAgent,
     settings.bufferPreset,
@@ -710,7 +736,7 @@ export const TvWorkspace: React.FC = () => {
               </div>
 
               <div className="tvm-guide-rows">
-                {groupChannels.slice(0, 220).map((ch, idx) => {
+                {groupChannels.slice(0, visibleRowLimit).map((ch, idx) => {
                   const isPlayingHere = previewChannel?.id === ch.id;
                   const isFav = favorites.has(ch.id);
                   const progs = getChannelPrograms(ch).filter(
@@ -804,6 +830,18 @@ export const TvWorkspace: React.FC = () => {
                     </div>
                   );
                 })}
+                {groupChannels.length > visibleRowLimit && (
+                  <div style={{ padding: '12px 16px', display: 'flex', justifyContent: 'flex-start' }}>
+                    <button
+                      type="button"
+                      className="tvm-mini-btn primary"
+                      style={{ height: 38, padding: '0 18px', fontSize: 13 }}
+                      onClick={() => setVisibleRowLimit((n) => n + 100)}
+                    >
+                      Weitere Kanäle laden ({groupChannels.length - visibleRowLimit} übrig)
+                    </button>
+                  </div>
+                )}
                 {groupChannels.length === 0 && (
                   <div className="empty-state">
                     <div>Keine Kanäle in dieser Gruppe.</div>

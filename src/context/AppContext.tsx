@@ -340,26 +340,56 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   }, []);
 
+  const epgByChannelMap = useMemo(() => {
+    const map = new Map<string, EpgProgram[]>();
+    const offsetMs = (settings.epgTimeOffsetMin || 0) * 60 * 1000;
+    for (let i = 0; i < epgPrograms.length; i++) {
+      const p = epgPrograms[i];
+      const key = p.channelId.toLowerCase();
+      const entry = offsetMs !== 0 ? { ...p, start: p.start + offsetMs, end: p.end + offsetMs } : p;
+      const bucket = map.get(key);
+      if (bucket) {
+        bucket.push(entry);
+      } else {
+        map.set(key, [entry]);
+      }
+    }
+    map.forEach((list) => {
+      if (list.length > 1) {
+        list.sort((a, b) => a.start - b.start);
+      }
+    });
+    return map;
+  }, [epgPrograms, settings.epgTimeOffsetMin]);
+
   const getChannelPrograms = useCallback(
     (channel: LiveChannel): EpgProgram[] => {
-      const targetKey = (channel.epgId || channel.id).toLowerCase();
-      const chName = channel.name.toLowerCase();
-      const offsetMs = (settings.epgTimeOffsetMin || 0) * 60 * 1000;
-      return epgPrograms
-        .filter((p) => {
-          const cid = p.channelId.toLowerCase();
-          return cid === targetKey || cid === chName || chName.includes(cid);
-        })
-        .map((p) => (offsetMs !== 0 ? { ...p, start: p.start + offsetMs, end: p.end + offsetMs } : p))
-        .sort((a, b) => a.start - b.start);
+      const epgKey = channel.epgId ? channel.epgId.toLowerCase() : '';
+      const idKey = channel.id.toLowerCase();
+      const nameKey = channel.name.toLowerCase();
+      if (epgKey) {
+        const byEpg = epgByChannelMap.get(epgKey);
+        if (byEpg) return byEpg;
+      }
+      const byId = epgByChannelMap.get(idKey);
+      if (byId) return byId;
+      const byName = epgByChannelMap.get(nameKey);
+      if (byName) return byName;
+      return [];
     },
-    [epgPrograms, settings.epgTimeOffsetMin]
+    [epgByChannelMap]
   );
 
   const getCurrentProgram = useCallback(
     (channel: LiveChannel): EpgProgram | undefined => {
+      const list = getChannelPrograms(channel);
+      if (list.length === 0) return undefined;
       const now = Date.now();
-      return getChannelPrograms(channel).find((p) => p.start <= now && p.end > now);
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i];
+        if (p.start <= now && p.end > now) return p;
+      }
+      return undefined;
     },
     [getChannelPrograms]
   );

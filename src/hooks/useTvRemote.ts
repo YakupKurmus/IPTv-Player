@@ -67,15 +67,16 @@ interface Candidate {
 function collectNearbyCandidates(root: HTMLElement, current: HTMLElement | null): Candidate[] {
   const vw = window.innerWidth || 1280;
   const vh = window.innerHeight || 720;
-  const marginX = 520;
-  const marginY = 460;
+  const marginX = 480;
+  const marginY = 420;
 
   const nodes = root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
   const out: Candidate[] = [];
+  const maxNodes = Math.min(nodes.length, 450);
 
-  for (let i = 0; i < nodes.length; i++) {
+  for (let i = 0; i < maxNodes; i++) {
     const el = nodes[i];
-    if (el === current) continue;
+    if (el === current || el.hidden || el.offsetParent === null) continue;
     const rect = isElementVisibleFast(el);
     if (!rect) continue;
     if (

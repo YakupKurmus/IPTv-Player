@@ -70,6 +70,13 @@ public class NativeHardwarePlayer {
     private long playRequestedAtMs = 0L;
     private long measuredStartupMs = -1L;
 
+    // Cache last applied layout bounds to prevent SurfaceView layout thrashing on Fire TV / Android TV
+    private int lastAppliedLeft = -1;
+    private int lastAppliedTop = -1;
+    private int lastAppliedWidth = -1;
+    private int lastAppliedHeight = -1;
+    private boolean lastAppliedFullscreen = true;
+
     private int videoWidth = 0;
     private int videoHeight = 0;
     private String videoCodecLabel = "";
@@ -83,7 +90,7 @@ public class NativeHardwarePlayer {
         public void run() {
             if (!active || player == null) return;
             emitStateEvent();
-            mainHandler.postDelayed(this, 500);
+            mainHandler.postDelayed(this, 650);
         }
     };
 
@@ -142,6 +149,9 @@ public class NativeHardwarePlayer {
         if (playerView == null) {
             playerView = new PlayerView(activity);
             playerView.setUseController(false);
+            playerView.setFocusable(false);
+            playerView.setFocusableInTouchMode(false);
+            playerView.setClickable(false);
             playerView.setKeepScreenOn(true);
             playerView.setBackgroundColor(Color.BLACK);
             playerView.setShutterBackgroundColor(Color.BLACK);
@@ -161,6 +171,7 @@ public class NativeHardwarePlayer {
                     )
                 );
                 attachedWebView.bringToFront();
+                attachedWebView.requestFocus();
             }
         }
     }
@@ -379,7 +390,6 @@ public class NativeHardwarePlayer {
 
                 if (attachedWebView != null) {
                     attachedWebView.setBackgroundColor(Color.TRANSPARENT);
-                    attachedWebView.bringToFront();
                 }
 
                 exo.setMediaSource(mediaSource);
@@ -447,13 +457,34 @@ public class NativeHardwarePlayer {
             int ph = container.getHeight();
             if (pw <= 0 || ph <= 0) return;
 
-            ViewGroup.LayoutParams rawLp = playerView.getLayoutParams();
             boolean isFullscreen =
                 leftFrac <= 0.005f &&
                 topFrac <= 0.005f &&
                 widthFrac >= 0.99f &&
                 heightFrac >= 0.99f;
 
+            int targetLeft = isFullscreen ? 0 : Math.max(0, Math.round(pw * leftFrac));
+            int targetTop = isFullscreen ? 0 : Math.max(0, Math.round(ph * topFrac));
+            int targetWidth = isFullscreen ? pw : Math.max(120, Math.round(pw * widthFrac));
+            int targetHeight = isFullscreen ? ph : Math.max(68, Math.round(ph * heightFrac));
+
+            if (
+                isFullscreen == lastAppliedFullscreen &&
+                Math.abs(targetLeft - lastAppliedLeft) <= 2 &&
+                Math.abs(targetTop - lastAppliedTop) <= 2 &&
+                Math.abs(targetWidth - lastAppliedWidth) <= 2 &&
+                Math.abs(targetHeight - lastAppliedHeight) <= 2
+            ) {
+                return;
+            }
+
+            lastAppliedFullscreen = isFullscreen;
+            lastAppliedLeft = targetLeft;
+            lastAppliedTop = targetTop;
+            lastAppliedWidth = targetWidth;
+            lastAppliedHeight = targetHeight;
+
+            ViewGroup.LayoutParams rawLp = playerView.getLayoutParams();
             if (rawLp instanceof ViewGroup.MarginLayoutParams) {
                 ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) rawLp;
                 if (isFullscreen) {
@@ -461,37 +492,22 @@ public class NativeHardwarePlayer {
                     mlp.height = ViewGroup.LayoutParams.MATCH_PARENT;
                     mlp.setMargins(0, 0, 0, 0);
                 } else {
-                    mlp.width = Math.max(120, Math.round(pw * widthFrac));
-                    mlp.height = Math.max(68, Math.round(ph * heightFrac));
-                    mlp.setMargins(
-                        Math.max(0, Math.round(pw * leftFrac)),
-                        Math.max(0, Math.round(ph * topFrac)),
-                        0,
-                        0
-                    );
+                    mlp.width = targetWidth;
+                    mlp.height = targetHeight;
+                    mlp.setMargins(targetLeft, targetTop, 0, 0);
                 }
                 playerView.setLayoutParams(mlp);
-                playerView.requestLayout();
             } else {
                 ViewGroup.MarginLayoutParams mlp = isFullscreen
                     ? new ViewGroup.MarginLayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                       )
-                    : new ViewGroup.MarginLayoutParams(
-                        Math.max(120, Math.round(pw * widthFrac)),
-                        Math.max(68, Math.round(ph * heightFrac))
-                      );
+                    : new ViewGroup.MarginLayoutParams(targetWidth, targetHeight);
                 if (!isFullscreen) {
-                    mlp.setMargins(
-                        Math.max(0, Math.round(pw * leftFrac)),
-                        Math.max(0, Math.round(ph * topFrac)),
-                        0,
-                        0
-                    );
+                    mlp.setMargins(targetLeft, targetTop, 0, 0);
                 }
                 playerView.setLayoutParams(mlp);
-                playerView.requestLayout();
             }
         });
     }
@@ -531,7 +547,8 @@ public class NativeHardwarePlayer {
                 playerView.setVisibility(View.GONE);
             }
             if (attachedWebView != null) {
-                attachedWebView.setBackgroundColor(Color.parseColor("#1e1f22"));
+                attachedWebView.setBackgroundColor(Color.parseColor("#111620"));
+                attachedWebView.requestFocus();
             }
         });
     }
