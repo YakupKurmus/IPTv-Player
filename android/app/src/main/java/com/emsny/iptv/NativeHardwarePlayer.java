@@ -437,6 +437,65 @@ public class NativeHardwarePlayer {
         });
     }
 
+    public void setVideoRect(float leftFrac, float topFrac, float widthFrac, float heightFrac) {
+        mainHandler.post(() -> {
+            if (playerView == null) return;
+            ViewParent parent = playerView.getParent();
+            if (!(parent instanceof ViewGroup)) return;
+            ViewGroup container = (ViewGroup) parent;
+            int pw = container.getWidth();
+            int ph = container.getHeight();
+            if (pw <= 0 || ph <= 0) return;
+
+            ViewGroup.LayoutParams rawLp = playerView.getLayoutParams();
+            boolean isFullscreen =
+                leftFrac <= 0.005f &&
+                topFrac <= 0.005f &&
+                widthFrac >= 0.99f &&
+                heightFrac >= 0.99f;
+
+            if (rawLp instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) rawLp;
+                if (isFullscreen) {
+                    mlp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                    mlp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+                    mlp.setMargins(0, 0, 0, 0);
+                } else {
+                    mlp.width = Math.max(120, Math.round(pw * widthFrac));
+                    mlp.height = Math.max(68, Math.round(ph * heightFrac));
+                    mlp.setMargins(
+                        Math.max(0, Math.round(pw * leftFrac)),
+                        Math.max(0, Math.round(ph * topFrac)),
+                        0,
+                        0
+                    );
+                }
+                playerView.setLayoutParams(mlp);
+                playerView.requestLayout();
+            } else {
+                ViewGroup.MarginLayoutParams mlp = isFullscreen
+                    ? new ViewGroup.MarginLayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                      )
+                    : new ViewGroup.MarginLayoutParams(
+                        Math.max(120, Math.round(pw * widthFrac)),
+                        Math.max(68, Math.round(ph * heightFrac))
+                      );
+                if (!isFullscreen) {
+                    mlp.setMargins(
+                        Math.max(0, Math.round(pw * leftFrac)),
+                        Math.max(0, Math.round(ph * topFrac)),
+                        0,
+                        0
+                    );
+                }
+                playerView.setLayoutParams(mlp);
+                playerView.requestLayout();
+            }
+        });
+    }
+
     public void selectAudioTrack(int trackIndex) {
         mainHandler.post(() -> {
             if (player == null) return;

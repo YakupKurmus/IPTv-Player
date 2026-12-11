@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { Sidebar } from './components/Sidebar';
 import { MobileTabBar, MobileTopBar } from './components/MobileNav';
@@ -9,17 +9,47 @@ import { MoviesView } from './components/MoviesView';
 import { FavoritesView } from './components/FavoritesView';
 import { EpgGuideView } from './components/EpgGuideView';
 import { RecordingsView } from './components/RecordingsView';
+import { TvWorkspace } from './components/TvWorkspace';
 import { DetailOverlay } from './components/DetailOverlay';
 import { VideoPlayer } from './components/VideoPlayer';
 import { MultiViewModal } from './components/MultiViewModal';
 import { SettingsModal } from './components/SettingsModal';
 import { DownloadsModal } from './components/DownloadsModal';
 import { ToastBar } from './components/ToastBar';
-import { useTvRemote } from './hooks/useTvRemote';
+import { detectAndroidTv, useTvRemote } from './hooks/useTvRemote';
 
 const AppWorkspace: React.FC = () => {
-  const { route, activeModal, detailTarget } = useApp();
+  const { route, activeModal, detailTarget, settings } = useApp();
+  const [detectedTv, setDetectedTv] = useState(() => detectAndroidTv());
+
   useTvRemote();
+
+  useEffect(() => {
+    const check = () => {
+      if (detectAndroidTv() || document.body.classList.contains('tv-mode')) {
+        setDetectedTv(true);
+      }
+    };
+    check();
+    const t = window.setTimeout(check, 550);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  const useTvShell =
+    settings.tvUiMode === 'tv'
+      ? true
+      : settings.tvUiMode === 'apple'
+      ? false
+      : detectedTv;
+
+  useEffect(() => {
+    document.body.classList.toggle('tv-ui-shell', useTvShell);
+    if (useTvShell) {
+      document.body.classList.add('tv-mode');
+    } else if (!detectedTv) {
+      document.body.classList.remove('tv-mode');
+    }
+  }, [useTvShell, detectedTv]);
 
   const renderMainView = () => {
     switch (route.view) {
@@ -63,10 +93,16 @@ const AppWorkspace: React.FC = () => {
 
   return (
     <div className="app-shell">
-      <Sidebar />
-      <MobileTopBar />
-      {renderMainView()}
-      <MobileTabBar />
+      {useTvShell ? (
+        <TvWorkspace />
+      ) : (
+        <>
+          <Sidebar />
+          <MobileTopBar />
+          {renderMainView()}
+          <MobileTabBar />
+        </>
+      )}
       {detailKey && <DetailOverlay key={detailKey} />}
       <VideoPlayer />
       <MultiViewModal />

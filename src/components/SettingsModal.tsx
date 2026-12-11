@@ -520,7 +520,7 @@ export const SettingsModal: React.FC = () => {
                   </div>
 
                   <div style={{ textAlign: 'center', fontSize: 11, color: 'var(--text-muted)', paddingTop: 4 }}>
-                    Emsny-IpTv 1.4.0 (macOS · iOS · Windows · Linux · Android TV · Web)
+                    Emsny-IpTv 1.5.0 (macOS · iOS · Windows · Linux · Android TV · Web)
                   </div>
                 </>
               )}
@@ -885,6 +885,30 @@ export const SettingsModal: React.FC = () => {
               {/* ================= APPEARANCE / UI SETTINGS ================= */}
               {page === 'ui' && (
                 <>
+                  <div>
+                    <div className="settings-group-label">Oberflächen-Modus</div>
+                    <div className="settings-group">
+                      {(
+                        [
+                          { id: 'auto', label: 'Automatisch (TV-Guide auf Android TV)' },
+                          { id: 'tv', label: 'Android TV 3-Spalten-Modus (Immer)' },
+                          { id: 'apple', label: 'Apple TV Liquid Glass (Immer)' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          className="settings-row"
+                          onClick={() => updateSettings({ tvUiMode: opt.id })}
+                        >
+                          <span>{opt.label}</span>
+                          <span
+                            className={`radio-dot ${settings.tvUiMode === opt.id ? 'checked' : ''}`}
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   <div>
                     <div className="settings-group-label">Thema</div>
                     <div className="settings-group">
@@ -2284,6 +2308,13 @@ export const SettingsModal: React.FC = () => {
                   className="settings-hint"
                   style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}
                 >
+                  <strong>Version 1.5.0 — Android TV 3-Spalten-Oberfläche &amp; Live-Vorschau</strong>
+                  <br />• Neue klassische Android-TV-Oberfläche (Dark Slate / Cyan): ausklappbare Icon-Leiste links, Sendergruppen-Spalte, Sendungs-Info + Live-Hardware-Vorschau oben rechts und synchrone Kanal- &amp; EPG-Zeitleiste darunter
+                  <br />• Rechts angedocktes Slide-Over-Einstellungsmenü direkt über laufendem Live-TV
+                  <br />• Nahtloses 2-Klick-Zapping (1× OK = Vorschau, 2× OK = Vollbild) mit Media3 Hardware-Video-Bounds
+                  <br />• Oberflächen-Modus in Einstellungen → Erscheinungsbild jederzeit umschaltbar (Auto / TV-3-Spalten / Apple TV)
+                  <br />
+                  <br />
                   <strong>Version 1.4.0 — Vollständige Pro-Einstellungen</strong>
                   <br />• Alle IPTV-Pro-Einstellungen integriert: Puffer-Presets (Keiner bis Sehr groß), Hardware/Software Video- &amp; Audio-Decoder, Audio-Passthrough, Tunnelierte Wiedergabe (Android TV), AFR, Bildformat &amp; Externer Player
                   <br />• Frei konfigurierbare TV-Fernbedienung (↑/↓, ←/→, OK, Zurück-Schutz, Ziffern-Verzögerung) &amp; Mobile Touch-Gesten

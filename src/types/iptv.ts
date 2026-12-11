@@ -228,6 +228,7 @@ export interface AppSettings {
   showFavoritesInSidebar: boolean;
   expandSectionsByDefault: boolean;
   theme: ThemeMode;
+  tvUiMode: 'auto' | 'tv' | 'apple';
   accentColor: AccentColorPreset;
   fontSizeScale: FontScalePreset;
   epgStyle: EpgStyle;

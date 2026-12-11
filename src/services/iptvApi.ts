@@ -40,6 +40,12 @@ declare global {
         aspectMode: string
       ) => void;
       setNativeFillMode?: (fill: boolean) => void;
+      setNativeVideoRect?: (
+        leftFrac: number,
+        topFrac: number,
+        widthFrac: number,
+        heightFrac: number
+      ) => void;
       selectNativeAudioTrack?: (trackIndex: number) => void;
       openExternalPlayer?: (url: string, title: string) => void;
     };

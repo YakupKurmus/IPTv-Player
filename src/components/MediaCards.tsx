@@ -108,12 +108,39 @@ export const PosterCard: React.FC<{
   onClick: () => void;
 }> = ({ item, showPlaylistBadge = false, showRatingBadge = true, onClick }) => {
   const { getPlaylistColor, settings } = useApp();
+  const [imgFailed, setImgFailed] = React.useState(false);
   const plColor = getPlaylistColor(item.playlistId);
+  const displayTitle = cleanDisplayName(item.title, settings.cleanNames);
 
   return (
     <button className="poster-card" onClick={onClick}>
       <div className="poster-frame">
-        <img src={item.poster} alt={item.title} loading="lazy" />
+        {item.poster && !imgFailed ? (
+          <img
+            src={item.poster}
+            alt={displayTitle}
+            loading="lazy"
+            onError={() => setImgFailed(true)}
+          />
+        ) : (
+          <div
+            style={{
+              width: '100%',
+              height: '100%',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 12,
+              textAlign: 'center',
+              fontSize: 12,
+              fontWeight: 700,
+              color: '#cbd5e1',
+              background: 'linear-gradient(155deg, #223047 0%, #141b27 100%)',
+            }}
+          >
+            {displayTitle}
+          </div>
+        )}
         {showPlaylistBadge && (
           <span className="poster-pl-badge">
             <PlaylistBadgeIcon color={plColor} size={20} />
@@ -123,7 +150,7 @@ export const PosterCard: React.FC<{
           <span className="poster-rating-pill">{item.rating.toFixed(1)}</span>
         )}
       </div>
-      <span className="poster-title">{cleanDisplayName(item.title, settings.cleanNames)}</span>
+      <span className="poster-title">{displayTitle}</span>
     </button>
   );
 };

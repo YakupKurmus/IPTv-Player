@@ -21,6 +21,7 @@ import {
   RotateCcw,
   RotateCw,
   Search,
+  Settings,
   SkipBack,
   SkipForward,
   Subtitles,
@@ -67,6 +68,7 @@ export const VideoPlayer: React.FC = () => {
     updatePlaybackProgress,
     getCurrentProgram,
     formatClockTime,
+    setActiveModal,
     settings,
     showToast,
   } = useApp();
@@ -429,6 +431,7 @@ export const VideoPlayer: React.FC = () => {
       document.documentElement.classList.add('native-player-active');
       document.body.classList.add('native-player-active');
 
+      window.emsnyAndroid.setNativeVideoRect?.(0, 0, 1, 1);
       window.emsnyAndroid.configureNativePlayer?.(
         settings.bufferPreset || 'small',
         Boolean(settings.tunneledPlayback),
@@ -1503,6 +1506,16 @@ export const VideoPlayer: React.FC = () => {
                           <span>Externer Player (VLC / System)</span>
                         </button>
                       )}
+                      <button
+                        className="dropdown-item"
+                        onClick={() => {
+                          setOpenMenu(null);
+                          setActiveModal({ type: 'settings' });
+                        }}
+                      >
+                        <Settings size={14} />
+                        <span>Einstellungen</span>
+                      </button>
                     </div>
                   )}
                 </div>

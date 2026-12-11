@@ -12,9 +12,10 @@ declare global {
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]),a[href],input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 
-function detectAndroidTv(): boolean {
+export function detectAndroidTv(): boolean {
   if (typeof window === 'undefined') return false;
   try {
+    if (window.location.search.includes('tv=1')) return true;
     if (window.emsnyAndroid && typeof window.emsnyAndroid.isAndroidTv === 'function') {
       if (window.emsnyAndroid.isAndroidTv()) return true;
     }
@@ -360,13 +361,12 @@ export function useTvRemote(): void {
         }
       }
 
-      // Stay cleanly inside Sidebar on ArrowUp/ArrowDown so vertical sidebar browsing never jumps into content
-      const searchRoot =
-        root === document.body &&
-        (key === 'ArrowUp' || key === 'ArrowDown') &&
-        activeEl.closest('.sidebar')
-          ? (activeEl.closest<HTMLElement>('.sidebar') || root)
-          : root;
+      // Stay cleanly inside vertical column panels on ArrowUp/ArrowDown so TV remote scrolling never drifts sideways
+      const lockedColumn =
+        root === document.body && (key === 'ArrowUp' || key === 'ArrowDown')
+          ? activeEl.closest<HTMLElement>('.sidebar, .tvm-rail, .tvm-groups-col')
+          : null;
+      const searchRoot = lockedColumn || root;
 
       const candidates = collectNearbyCandidates(searchRoot, activeEl);
       if (candidates.length === 0) return;

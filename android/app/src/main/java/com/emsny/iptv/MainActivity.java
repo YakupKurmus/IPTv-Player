@@ -105,6 +105,13 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public void setNativeVideoRect(float leftFrac, float topFrac, float widthFrac, float heightFrac) {
+            if (hardwarePlayer != null) {
+                hardwarePlayer.setVideoRect(leftFrac, topFrac, widthFrac, heightFrac);
+            }
+        }
+
+        @JavascriptInterface
         public void selectNativeAudioTrack(int trackIndex) {
             if (hardwarePlayer != null) {
                 hardwarePlayer.selectAudioTrack(trackIndex);
