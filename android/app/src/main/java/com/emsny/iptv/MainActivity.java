@@ -6,7 +6,9 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.WindowManager;
@@ -20,11 +22,17 @@ import android.webkit.WebViewClient;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import androidx.activity.OnBackPressedCallback;
+import androidx.core.content.FileProvider;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.webkit.WebViewAssetLoader;
 import com.getcapacitor.BridgeActivity;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
@@ -132,6 +140,143 @@ public class MainActivity extends BridgeActivity {
                 } catch (Throwable ignored) {
                 }
             });
+        }
+
+        @JavascriptInterface
+        public void downloadAndInstallApk(String apkUrl) {
+            if (apkUrl == null || apkUrl.trim().isEmpty()) return;
+            new Thread(() -> performInPlaceApkUpdate(apkUrl.trim())).start();
+        }
+    }
+
+    private void emitUpdateEvent(String status, int percent, String message) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("status", status);
+            obj.put("percent", percent);
+            if (message != null) obj.put("message", message);
+            WebView webView = getActiveWebView();
+            if (webView == null) return;
+            String quoted = JSONObject.quote(obj.toString());
+            String js =
+                "window.dispatchEvent(new CustomEvent('emsny-update-progress',{detail:JSON.parse(" +
+                quoted +
+                ")}));";
+            webView.post(() -> {
+                try {
+                    webView.evaluateJavascript(js, null);
+                } catch (Throwable ignored) {
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void performInPlaceApkUpdate(String initialUrl) {
+        HttpURLConnection conn = null;
+        try {
+            emitUpdateEvent("downloading", 2, "Update wird heruntergeladen…");
+            String currentUrl = initialUrl;
+            for (int depth = 0; depth < 8; depth++) {
+                URL url = new URL(currentUrl);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(30000);
+                conn.setRequestProperty("User-Agent", "Emsny-IpTv-Updater");
+                int code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    conn = null;
+                    if (loc == null || loc.isEmpty()) break;
+                    currentUrl = new URL(url, loc).toString();
+                } else {
+                    break;
+                }
+            }
+
+            if (conn == null) {
+                emitUpdateEvent("error", 0, "Download-Link konnte nicht aufgelöst werden.");
+                return;
+            }
+            int statusCode = conn.getResponseCode();
+            if (statusCode < 200 || statusCode >= 300) {
+                emitUpdateEvent("error", 0, "Download fehlgeschlagen (HTTP " + statusCode + ").");
+                return;
+            }
+
+            long total = conn.getContentLengthLong();
+            File apkFile = new File(getCacheDir(), "emsny-update.apk");
+            if (apkFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                apkFile.delete();
+            }
+
+            long downloaded = 0;
+            int lastPct = 2;
+            try (InputStream in = conn.getInputStream(); FileOutputStream out = new FileOutputStream(apkFile)) {
+                byte[] buf = new byte[32768];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    out.write(buf, 0, n);
+                    downloaded += n;
+                    if (total > 0) {
+                        int pct = (int) Math.min(99, (downloaded * 100L) / total);
+                        if (pct >= lastPct + 4) {
+                            lastPct = pct;
+                            emitUpdateEvent("downloading", pct, "Lade Update (" + pct + "%)…");
+                        }
+                    }
+                }
+                out.flush();
+            }
+
+            if (apkFile.length() < 100_000L) {
+                emitUpdateEvent("error", 0, "Heruntergeladene APK-Datei ist unvollständig.");
+                return;
+            }
+
+            runOnUiThread(() -> {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
+                        emitUpdateEvent(
+                            "permission",
+                            100,
+                            "Bitte einmalig 'Unbekannte Apps installieren' für Emsny-IpTv erlauben und danach erneut tippen."
+                        );
+                        Intent permIntent = new Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:" + getPackageName())
+                        );
+                        permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(permIntent);
+                        return;
+                    }
+
+                    Uri apkUri = FileProvider.getUriForFile(
+                        MainActivity.this,
+                        getPackageName() + ".fileprovider",
+                        apkFile
+                    );
+                    Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                    installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                    installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                    emitUpdateEvent("installing", 100, "Installationsdialog wird geöffnet…");
+                    startActivity(installIntent);
+                } catch (Throwable t) {
+                    emitUpdateEvent("error", 0, "Installer konnte nicht gestartet werden: " + t.getMessage());
+                }
+            });
+        } catch (Throwable t) {
+            emitUpdateEvent("error", 0, "Update-Fehler: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+        } finally {
+            if (conn != null) {
+                try {
+                    conn.disconnect();
+                } catch (Throwable ignored) {
+                }
+            }
         }
     }
 

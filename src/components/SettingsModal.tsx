@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   AudioWaveform,
@@ -56,6 +56,8 @@ import type {
 import { PlaylistBadgeIcon } from './MediaCards';
 import { PlaylistEditor } from './PlaylistEditor';
 
+const APP_VERSION = '1.5.1';
+
 type SettingsPage =
   | 'root'
   | 'add-playlist'
@@ -75,6 +77,7 @@ type SettingsPage =
   | 'vpn'
   | 'trakt'
   | 'opensubtitles'
+  | 'updates'
   | 'help'
   | 'changelog';
 
@@ -165,7 +168,72 @@ export const SettingsModal: React.FC = () => {
   const [pinEntry, setPinEntry] = useState('');
   const [newPinDraft, setNewPinDraft] = useState(settings.parentalPin || '0000');
 
+  // In-app Update checker & Android/Fire TV direct installer
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [latestRelease, setLatestRelease] = useState<{
+    version: string;
+    title: string;
+    htmlUrl: string;
+    apkUrl: string | null;
+  } | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [apkProgress, setApkProgress] = useState<{
+    status: string;
+    percent: number;
+    message: string;
+  } | null>(null);
+
   const backupInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const onProgress = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ status: string; percent: number; message?: string }>).detail;
+      if (!detail) return;
+      setApkProgress({
+        status: detail.status,
+        percent: detail.percent || 0,
+        message: detail.message || '',
+      });
+      if (detail.status === 'error' && detail.message) {
+        showToast({ variant: 'error', message: detail.message });
+      } else if (detail.status === 'permission' && detail.message) {
+        showToast({ variant: 'info', message: detail.message });
+      }
+    };
+    window.addEventListener('emsny-update-progress', onProgress);
+    return () => window.removeEventListener('emsny-update-progress', onProgress);
+  }, [showToast]);
+
+  const checkForUpdates = async () => {
+    setCheckingUpdate(true);
+    setUpdateError(null);
+    try {
+      const res = await fetch('https://api.github.com/repos/YakupKurmus/IPTv-Player/releases/latest', {
+        headers: { Accept: 'application/vnd.github+json' },
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as {
+        tag_name?: string;
+        name?: string;
+        html_url?: string;
+        assets?: Array<{ name: string; browser_download_url: string }>;
+      };
+      const ver = (data.tag_name || '').replace(/^v/i, '');
+      const apkAsset = (data.assets || []).find((a) => a.name.toLowerCase().endsWith('.apk'));
+      setLatestRelease({
+        version: ver || APP_VERSION,
+        title: data.name || `Emsny-IpTv ${data.tag_name || ''}`,
+        htmlUrl: data.html_url || 'https://github.com/YakupKurmus/IPTv-Player/releases/latest',
+        apkUrl: apkAsset?.browser_download_url || null,
+      });
+    } catch (err) {
+      setUpdateError(
+        err instanceof Error ? err.message : 'Update-Prüfung fehlgeschlagen (keine Verbindung).'
+      );
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   if (!activeModal || (activeModal.type !== 'settings' && activeModal.type !== 'add-playlist')) {
     return null;
@@ -205,6 +273,7 @@ export const SettingsModal: React.FC = () => {
     vpn: 'VPN-Einstellungen',
     trakt: 'Trakt',
     opensubtitles: 'OpenSubtitles.com',
+    updates: 'App-Update',
     help: 'Hilfe & Steuerung',
     changelog: 'Änderungsprotokoll',
   };
@@ -498,6 +567,27 @@ export const SettingsModal: React.FC = () => {
                   <div>
                     <div className="settings-group-label">Support &amp; Info</div>
                     <div className="settings-group">
+                      <button
+                        className="settings-row"
+                        onClick={() => {
+                          pushPage('updates');
+                          void checkForUpdates();
+                        }}
+                      >
+                        <div className="settings-row-left">
+                          <span
+                            className="settings-icon-circle"
+                            style={{ background: 'rgba(10, 132, 255, 0.18)', color: 'var(--accent-blue)' }}
+                          >
+                            <Download size={14} />
+                          </span>
+                          <div>
+                            <div>Nach App-Update suchen</div>
+                            <div className="settings-row-sub">Direkt updaten ohne Deinstallation</div>
+                          </div>
+                        </div>
+                        <ChevronRight size={15} color="var(--text-muted)" />
+                      </button>
                       <button className="settings-row" onClick={() => pushPage('help')}>
                         <div className="settings-row-left">
                           <span className="settings-icon-circle">
@@ -520,7 +610,7 @@ export const SettingsModal: React.FC = () => {
                   </div>
 
                   <div style={{ textAlign: 'center', fontSize: 11, color: 'var(--text-muted)', paddingTop: 4 }}>
-                    Emsny-IpTv 1.5.0 (macOS · iOS · Windows · Linux · Android TV · Web)
+                    Emsny-IpTv {APP_VERSION} (macOS · iOS · Windows · Linux · Android TV · Web)
                   </div>
                 </>
               )}
@@ -2303,11 +2393,112 @@ export const SettingsModal: React.FC = () => {
                 </div>
               )}
 
+              {page === 'updates' && (
+                <>
+                  <div className="settings-group">
+                    <div className="settings-row">
+                      <span>Installierte Version</span>
+                      <strong>v{APP_VERSION}</strong>
+                    </div>
+                    <div className="settings-row">
+                      <span>Neuestes GitHub-Release</span>
+                      <strong>
+                        {checkingUpdate
+                          ? 'Prüfe…'
+                          : latestRelease
+                          ? `v${latestRelease.version}`
+                          : '—'}
+                      </strong>
+                    </div>
+                  </div>
+
+                  {updateError && (
+                    <div className="settings-hint" style={{ color: '#f87171', fontSize: 12.5 }}>
+                      {updateError}
+                    </div>
+                  )}
+
+                  {latestRelease && latestRelease.version !== APP_VERSION && (
+                    <div className="settings-group" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      <div style={{ fontWeight: 700, fontSize: 14 }}>
+                        Neues Update verfügbar: v{latestRelease.version}
+                      </div>
+                      <div className="settings-row-sub">{latestRelease.title}</div>
+
+                      {window.emsnyAndroid?.downloadAndInstallApk && latestRelease.apkUrl ? (
+                        <button
+                          type="button"
+                          className="modal-primary-btn accent"
+                          disabled={apkProgress?.status === 'downloading'}
+                          onClick={() => {
+                            if (latestRelease.apkUrl) {
+                              window.emsnyAndroid?.downloadAndInstallApk?.(latestRelease.apkUrl);
+                            }
+                          }}
+                        >
+                          {apkProgress?.status === 'downloading'
+                            ? `Lade Update (${apkProgress.percent}%)…`
+                            : 'Update herunterladen & installieren'}
+                        </button>
+                      ) : (
+                        <a
+                          href={latestRelease.htmlUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="modal-primary-btn accent"
+                          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none' }}
+                        >
+                          Release auf GitHub öffnen
+                        </a>
+                      )}
+                    </div>
+                  )}
+
+                  {latestRelease && latestRelease.version === APP_VERSION && (
+                    <div className="settings-hint" style={{ color: '#34d399', fontSize: 12.5 }}>
+                      Du nutzt bereits die aktuellste Version (v{APP_VERSION}). Alle zukünftigen Updates lassen sich direkt über die bestehende App installieren, ohne deine Playlists zu verlieren.
+                    </div>
+                  )}
+
+                  {apkProgress && (
+                    <div className="settings-group" style={{ padding: 12 }}>
+                      <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>
+                        {apkProgress.message}
+                      </div>
+                      <div style={{ height: 6, borderRadius: 99, background: 'rgba(255,255,255,0.12)', overflow: 'hidden' }}>
+                        <div
+                          style={{
+                            width: `${apkProgress.percent}%`,
+                            height: '100%',
+                            background: 'var(--accent-blue)',
+                            transition: 'width 0.2s ease',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    className="modal-primary-btn"
+                    disabled={checkingUpdate}
+                    onClick={() => void checkForUpdates()}
+                  >
+                    {checkingUpdate ? 'Suche nach Updates…' : 'Erneut prüfen'}
+                  </button>
+                </>
+              )}
+
               {page === 'changelog' && (
                 <div
                   className="settings-hint"
                   style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}
                 >
+                  <strong>Version 1.5.1 — Nahtlose Updates ohne Deinstallation (Fire TV &amp; Android)</strong>
+                  <br />• Festes Release-Signaturzertifikat (Keystore): Ab v1.5.1 lassen sich alle neuen Updates direkt über die bestehende App installieren — Playlists, Favoriten &amp; Einstellungen bleiben erhalten
+                  <br />• Eingebauter 1-Klick-Updater in Einstellungen → Nach App-Update suchen (lädt &amp; startet die neue APK direkt auf Fire TV / Android TV)
+                  <br />
+                  <br />
                   <strong>Version 1.5.0 — Android TV 3-Spalten-Oberfläche &amp; Live-Vorschau</strong>
                   <br />• Neue klassische Android-TV-Oberfläche (Dark Slate / Cyan): ausklappbare Icon-Leiste links, Sendergruppen-Spalte, Sendungs-Info + Live-Hardware-Vorschau oben rechts und synchrone Kanal- &amp; EPG-Zeitleiste darunter
                   <br />• Rechts angedocktes Slide-Over-Einstellungsmenü direkt über laufendem Live-TV

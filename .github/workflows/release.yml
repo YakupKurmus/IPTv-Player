@@ -146,16 +146,33 @@ jobs:
       - name: Build Web Assets & Sync Capacitor Android
         run: npm run android:sync
 
-      - name: Build Installable Android APK (Gradle)
+      - name: Build Signed Installable Android APK (Gradle)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          set -e
+          KS_PATH="${RUNNER_TEMP}/emsny-release.keystore"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KS_PATH"
+            export ANDROID_KEYSTORE_PATH="$KS_PATH"
+            echo "Persistent release keystore decoded successfully."
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret missing; falling back to debug keystore."
+          fi
           cd android
           chmod +x gradlew
           ./gradlew assembleRelease
           cd ..
+          rm -f "$KS_PATH"
           mkdir -p release
           VERSION=$(node -p "require('./package.json').version")
-          cp android/app/build/outputs/apk/release/app-release.apk "release/Emsny-IpTv-${VERSION}-Android.apk"
+          APK_OUT="release/Emsny-IpTv-${VERSION}-Android.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$APK_OUT"
           ls -lh release/
+          keytool -printcert -jarfile "$APK_OUT" | grep -E "Owner:|SHA256:" || true
 
       - name: Upload Android APK Artifact
         uses: actions/upload-artifact@v4

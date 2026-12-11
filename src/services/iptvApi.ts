@@ -48,6 +48,7 @@ declare global {
       ) => void;
       selectNativeAudioTrack?: (trackIndex: number) => void;
       openExternalPlayer?: (url: string, title: string) => void;
+      downloadAndInstallApk?: (apkUrl: string) => void;
     };
     __emsnyAndroidProxyPort?: number;
   }
